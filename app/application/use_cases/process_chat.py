@@ -1,6 +1,7 @@
 from typing import Any
 
 from app.application.dto.chat_dto import ProcessChatInput, ProcessChatOutput
+from app.domain.entities.events import AgentEvent, AgentStatus, EventCallback
 from app.domain.entities.memory import MemoryFactEntity
 from app.domain.ports.llm import LLMProviderPort
 from app.domain.ports.repositories import (
@@ -33,10 +34,37 @@ class ProcessChatUseCase:
         ]
         return "\n".join(lines)
 
-    async def execute(self, data: ProcessChatInput) -> ProcessChatOutput:
+    async def execute(
+        self,
+        data: ProcessChatInput,
+        on_event: EventCallback | None = None,
+    ) -> ProcessChatOutput:
         session = await self._conversation_repo.get_or_create_session(
             session_id=data.session_id,
             channel=data.channel,
+        )
+
+        async def emit(event: AgentEvent) -> None:
+            if on_event is not None:
+                enriched = (
+                    event
+                    if event.session_id is not None
+                    else AgentEvent(
+                        event=event.event,
+                        status=event.status,
+                        session_id=session.id,
+                        data=event.data,
+                        timestamp=event.timestamp,
+                    )
+                )
+                await on_event(enriched)
+
+        await emit(
+            AgentEvent(
+                event="status",
+                status=AgentStatus.THINKING,
+                session_id=session.id,
+            )
         )
 
         recent_messages = await self._conversation_repo.get_recent_messages(
@@ -73,6 +101,7 @@ class ProcessChatUseCase:
             memory_context=memory_context,
             tools=self._skill_registry.list_definitions(),
             tool_executor=execute_tool,
+            on_event=emit if on_event is not None else None,
         )
 
         await self._conversation_repo.save_message(
@@ -82,9 +111,31 @@ class ProcessChatUseCase:
             model=llm_reply.model,
         )
 
+        tools_used = [trace.name for trace in llm_reply.tools_used]
+
+        await emit(
+            AgentEvent(
+                event="reply",
+                status=AgentStatus.SPEAKING,
+                session_id=session.id,
+                data={
+                    "reply": llm_reply.text,
+                    "model": llm_reply.model,
+                    "tools_used": tools_used,
+                },
+            )
+        )
+        await emit(
+            AgentEvent(
+                event="status",
+                status=AgentStatus.IDLE,
+                session_id=session.id,
+            )
+        )
+
         return ProcessChatOutput(
             reply=llm_reply.text,
             model=llm_reply.model,
             session_id=session.id,
-            tools_used=[trace.name for trace in llm_reply.tools_used],
+            tools_used=tools_used,
         )

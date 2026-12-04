@@ -4,6 +4,7 @@ from typing import Any
 from google import genai
 from google.genai import types
 
+from app.domain.entities.events import AgentEvent, AgentStatus, EventCallback
 from app.domain.exceptions import LLMConfigurationError, LLMProviderError
 from app.domain.ports.llm import (
     LLMProviderPort,
@@ -88,6 +89,7 @@ class GeminiLLMAdapter(LLMProviderPort):
         tools: list[SkillDefinition] | None = None,
         tool_executor: ToolExecutor | None = None,
         max_tool_rounds: int = 5,
+        on_event: EventCallback | None = None,
     ) -> LLMReply:
         client = self._get_client()
         contents = self.build_contents(messages)
@@ -103,6 +105,14 @@ class GeminiLLMAdapter(LLMProviderPort):
 
         try:
             for _ in range(max(1, max_tool_rounds)):
+                if on_event is not None:
+                    await on_event(
+                        AgentEvent(
+                            event="status",
+                            status=AgentStatus.THINKING,
+                        )
+                    )
+
                 response = await client.aio.models.generate_content(
                     model=self._model,
                     contents=contents,
@@ -128,6 +138,16 @@ class GeminiLLMAdapter(LLMProviderPort):
                 for fc in function_calls:
                     fn_name = fc.name
                     fn_args: dict[str, Any] = dict(fc.args or {})
+
+                    if on_event is not None:
+                        await on_event(
+                            AgentEvent(
+                                event="skill_start",
+                                status=AgentStatus.RUNNING_SKILL,
+                                data={"skill": fn_name, "arguments": fn_args},
+                            )
+                        )
+
                     result = await tool_executor(fn_name, fn_args)
                     traces.append(
                         ToolExecutionTrace(
@@ -136,6 +156,16 @@ class GeminiLLMAdapter(LLMProviderPort):
                             result=result,
                         )
                     )
+
+                    if on_event is not None:
+                        await on_event(
+                            AgentEvent(
+                                event="skill_end",
+                                status=AgentStatus.THINKING,
+                                data={"skill": fn_name},
+                            )
+                        )
+
                     response_parts.append(
                         types.Part.from_function_response(
                             name=fn_name,

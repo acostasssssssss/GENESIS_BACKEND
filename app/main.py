@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.infrastructure.config.settings import settings
-from app.presentation.api.routers import chat, health
+from app.presentation.api.routers import chat, health, ws
 
 logging.basicConfig(
     level=logging.DEBUG if settings.DEBUG else logging.INFO,
@@ -42,6 +42,7 @@ app.add_middleware(
 
 app.include_router(health.router)
 app.include_router(chat.router)
+app.include_router(ws.router)
 
 
 @app.get("/", tags=["Root"])

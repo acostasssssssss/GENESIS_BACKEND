@@ -1,73 +1,70 @@
 # ROL Y CONTEXTO
-Actúa como un Arquitecto de Software Senior especialista en Python, FastAPI, Clean Architecture, DDD e Integración de Agentes con `google-genai`. Seguimos construyendo **GÉNESIS** en:
+Actúa como un Arquitecto de Software Senior especialista en Python, FastAPI, Clean Architecture, DDD y sistemas en tiempo real con WebSockets. Seguimos construyendo **GÉNESIS** en:
 `C:\Users\carlos\Desktop\404-API-PY\GENESIS\GENESIS_BACKEND`
 
-La refactorización a Clean Architecture + DDD (Lote 2.2A) ya está completa y verificada con 0 imports prohibidos en `domain/` y `application/`. Ahora ejecutaremos el **Lote 2.2B: Integración del Ciclo de Function Calling con Skills**.
+La Fase 2 (Clean Architecture + DDD + Function Calling con `gemini-4-hydrogen`) ya está probada en vivo. Ahora iniciamos la **Fase 3 — Lote 3.1: Comunicación en Tiempo Real por WebSocket y Eventos de Estado para el HUD**.
 
 # REGLA ESTRICTA DE ALCANCE
-- **NO** instales nuevas dependencias.
-- **REGLA DE DEPENDENCIA ESTRICTA:** `app/domain/` y `app/application/` deben seguir 100% libres de `fastapi`, `sqlalchemy`, `pydantic_settings` y `google`.
-- Modifica **únicamente** estos archivos:
-  1. `app/domain/ports/llm.py`
-  2. `app/domain/ports/skills.py` (solo si hace falta exponer `list_definitions()` en `SkillRegistryPort`)
-  3. `app/infrastructure/skills/registry.py` (solo si hace falta implementar `list_definitions()`)
-  4. `app/infrastructure/llm/gemini_adapter.py`
-  5. `app/application/dto/chat_dto.py`
-  6. `app/application/use_cases/process_chat.py`
-  7. `app/presentation/api/dependencies.py`
-  8. `app/presentation/api/schemas/chat.py`
-  9. `app/presentation/api/routers/chat.py`
-- **NO** toques `alembic/`, modelos ORM ni agregues WebSockets/Telegram todavía (eso irá en Fase 3).
+- **NO** instales nuevas dependencias (`uvicorn[standard]` y FastAPI ya incluyen soporte de WebSockets).
+- **REGLA DE DEPENDENCIA ESTRICTA:** `app/domain/` y `app/application/` deben permanecer 100% libres de `fastapi`, `sqlalchemy`, `pydantic_settings` y `google`.
+- Modifica o crea **únicamente** estos archivos:
+  1. `app/domain/entities/events.py` (nuevo)
+  2. `app/domain/ports/llm.py`
+  3. `app/infrastructure/llm/gemini_adapter.py`
+  4. `app/application/use_cases/process_chat.py`
+  5. `app/presentation/api/schemas/ws_events.py`
+  6. `app/presentation/api/routers/ws.py`
+  7. `app/main.py` (solo para registrar `ws.router`)
+  8. `app/infrastructure/config/settings.py` y `.env.example` (solo actualizar el default `GEMINI_MODEL` a `gemini-4-hydrogen`)
+- **NO** toques `telegram.py`, `alembic/`, modelos ORM ni rompas el comportamiento actual de `POST /chat`.
 
 # TAREAS A IMPLEMENTAR
 
-1. **Puertos de Dominio (`app/domain/ports/llm.py` y `skills.py`)**:
-   - En `app/domain/ports/llm.py`, define:
-     - `ToolExecutionTrace` (dataclass puro): `name: str`, `arguments: dict[str, Any]`, `result: dict[str, Any]`.
-     - `LLMReply` (dataclass puro): `text: str`, `model: str`, `tools_used: list[ToolExecutionTrace] = field(default_factory=list)`.
-     - Alias `ToolExecutor = Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]]`.
-     - Actualiza `LLMProviderPort.generate_reply(...)` para aceptar:
-       - `messages: list[MessageEntity]` (o la estructura pura ya usada en el puerto)
-       - `memory_context: str | None = None`
-       - `tools: list[SkillDefinition] | None = None`
-       - `tool_executor: ToolExecutor | None = None`
-       - `max_tool_rounds: int = 5`
-       - Retorno: `LLMReply`.
-   - En `SkillRegistryPort` (`app/domain/ports/skills.py`) y `SkillRegistry` (`app/infrastructure/skills/registry.py`), asegúrate de que exista `list_definitions() -> list[SkillDefinition]` devolviendo las definiciones puras de todas las skills registradas.
+1. **Eventos de Dominio (`app/domain/entities/events.py`)**:
+   - Define `AgentStatus(str, Enum)` con los estados del HUD: `"idle"`, `"thinking"`, `"running_skill"`, `"speaking"`, `"error"`.
+   - Define el dataclass puro `AgentEvent`:
+     - `event: str` (ej. `"status"`, `"skill_start"`, `"skill_end"`, `"reply"`, `"error"`)
+     - `status: AgentStatus`
+     - `session_id: str | None = None`
+     - `data: dict[str, Any] = field(default_factory=dict)`
+     - `timestamp: str` (UTC ISO 8601 por defecto)
+   - Define el alias `EventCallback = Callable[[AgentEvent], Awaitable[None]]`.
 
-2. **Adaptador de Gemini (`app/infrastructure/llm/gemini_adapter.py`)**:
-   - Convierte `tools: list[SkillDefinition]` a `[types.Tool(function_declarations=[types.FunctionDeclaration(name=..., description=..., parameters_json_schema=...)])]` dentro del adaptador (nunca en dominio).
-   - Implementa el bucle agéntico de Function Calling (hasta `max_tool_rounds`):
-     1. Llama a `await client.aio.models.generate_content(model=..., contents=contents, config=config)`.
-     2. Revisa `response.function_calls`. Si no hay llamadas (o no se pasó `tool_executor`), devuelve `LLMReply(text=response.text or "", model=self._model, tools_used=traces)`.
-     3. Si hay `function_calls`:
-        - Agrega el contenido del modelo (`response.candidates[0].content`) a `contents` para preservar el turno completo y metadatos del SDK.
-        - **Importante (seguridad con `AsyncSession`):** Ejecuta cada `function_call` de forma secuencial (`await tool_executor(fc.name, dict(fc.args or {}))`) para evitar contención en la misma sesión de `asyncpg`.
-        - Registra cada ejecución en `traces` (`ToolExecutionTrace`).
-        - Construye `types.Part.from_function_response(name=fc.name, response={"result": result})` por cada llamada y agrega `types.Content(role="user", parts=response_parts)` a `contents`.
-        - Continúa a la siguiente ronda.
-     4. Si se alcanza `max_tool_rounds` sin respuesta final de texto, devuelve un mensaje controlado indicando que se alcanzó el límite de herramientas junto con `tools_used`.
-   - Mantén el manejo limpio de `LLMConfigurationError` y `LLMProviderError`.
+2. **Puerto LLM y Adaptador Gemini (`app/domain/ports/llm.py` y `app/infrastructure/llm/gemini_adapter.py`)**:
+   - Agrega el parámetro opcional `on_event: EventCallback | None = None` a `generate_reply(...)` (con default `None` para mantener compatibilidad total con el REST `POST /chat`).
+   - En `GeminiLLMAdapter.generate_reply(...)`:
+     - Si `on_event` está presente, emite un evento `status="thinking"` antes de cada llamada a Gemini.
+     - Antes de ejecutar cada `function_call`, emite `event="skill_start"`, `status="running_skill"` con `data={"skill": fc.name, "arguments": args}`.
+     - Después de ejecutar la skill, emite `event="skill_end"`, `status="thinking"` con `data={"skill": fc.name}`.
 
-3. **Caso de Uso (`app/application/dto/chat_dto.py` y `app/application/use_cases/process_chat.py`)**:
-   - Agrega `tools_used: list[str] = field(default_factory=list)` a `ProcessChatOutput`.
-   - Inyecta `skill_registry: SkillRegistryPort` en `ProcessChatUseCase`.
-   - Dentro de `execute(...)`:
-     - Construye `skill_context = SkillContext(session_id=session.id, channel=..., memory_repository=self._memory_repository)`.
-     - Define el callback `async def execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]` que delega a `await self._skill_registry.execute(name, skill_context, arguments)`.
-     - Pasa `tools=self._skill_registry.list_definitions()` y `tool_executor=execute_tool` a `self._llm_provider.generate_reply(...)`.
-     - Guarda la respuesta final de Génesis en el repositorio y devuelve `ProcessChatOutput` incluyendo los nombres de las skills ejecutadas en `tools_used`.
+3. **Caso de Uso (`app/application/use_cases/process_chat.py`)**:
+   - Agrega `on_event: EventCallback | None = None` a `ProcessChatUseCase.execute(...)`.
+   - Emite `event="status"`, `status="thinking"` al iniciar el procesamiento (ya con `session.id`).
+   - Propaga `on_event` a `self._llm_provider.generate_reply(...)`.
+   - Al obtener y guardar la respuesta final, emite `event="reply"`, `status="speaking"` con `data={"reply": ..., "model": ..., "tools_used": ...}` y finalmente `event="status"`, `status="idle"`.
 
-4. **Capa de Presentación (`dependencies.py`, `schemas/chat.py`, `routers/chat.py`)**:
-   - Inyecta `default_skill_registry` en `get_process_chat_use_case` dentro de `dependencies.py`.
-   - Agrega `tools_used: list[str] = []` en `ChatResponse` y pásalo desde `ProcessChatOutput` en `routers/chat.py`.
+4. **Esquemas y Router WebSocket (`ws_events.py`, `ws.py`, `main.py`)**:
+   - En `app/presentation/api/schemas/ws_events.py`:
+     - `WsClientMessage`: `message: str` (no vacío), `session_id: str | None = None`, `channel: str = "web"`.
+     - `WsServerEvent`: `event: str`, `status: str`, `session_id: str | None = None`, `data: dict[str, Any] = {}`, `timestamp: str`.
+   - En `app/presentation/api/routers/ws.py`:
+     - Implementa `WS /ws/chat` usando `APIRouter(tags=["WebSocket"])`.
+     - Al conectar (`await websocket.accept()`), envía un evento inicial `{"event": "connected", "status": "idle", ...}`.
+     - En el bucle `while True`:
+       - Recibe JSON del cliente; si el JSON o la validación Pydantic fallan, envía un `WsServerEvent` con `event="error"`, `status="error"` y mantiene la conexión viva (no crashea el socket).
+       - **Buena práctica con Neon:** abre una sesión `AsyncSession` nueva por cada mensaje recibido (usando el sessionmaker de `database.py`), instancia el `ProcessChatUseCase` con los repositorios, `GeminiLLMAdapter` y `default_skill_registry`, ejecuta con el callback `on_event` que envía cada `AgentEvent` por `websocket.send_json(...)`, y cierra la sesión de BD al finalizar ese turno.
+       - Si ocurre `LLMConfigurationError`, `LLMProviderError` o cualquier error inesperado, envía `event="error"`, `status="error"` seguido de `status="idle"` sin tumbar la conexión.
+     - Maneja `WebSocketDisconnect` limpiamente con un log informativo.
+   - Registra `ws.router` en `app/main.py`.
+
+5. **Default de modelo**:
+   - Actualiza el default de `GEMINI_MODEL` a `gemini-4-hydrogen` en `app/infrastructure/config/settings.py` y `.env.example`.
 
 # VERIFICACIÓN OBLIGATORIA
-1. Verifica en el `venv` que `app.main:app` importa sin errores y que OpenAPI refleja `tools_used` en el esquema de `ChatResponse`.
-2. Ejecuta nuevamente el chequeo AST confirmando **0 imports prohibidos** (`fastapi`, `sqlalchemy`, `pydantic_settings`, `google`) en `app/domain/` y `app/application/`.
-3. Ejecuta una prueba unitaria/simulada en Python (mockeando `client.aio.models.generate_content`) que simule:
-   - Ronda 1: Gemini devuelve una `function_call` a `get_system_info`.
-   - El adaptador invoca `tool_executor`, agrega el `FunctionResponse` y entra a la Ronda 2.
-   - Ronda 2: Gemini devuelve el texto final.
-   - Valida que `LLMReply.tools_used` contiene `get_system_info` y el texto final es el esperado.
-4. Entrégame un reporte breve con los archivos modificados y el resultado de todas las verificaciones.
+1. Verifica en el `venv` que `app.main:app` importa sin errores y que la ruta `/ws/chat` aparece registrada en `app.routes`.
+2. Ejecuta el chequeo AST confirmando **0 imports prohibidos** (`fastapi`, `sqlalchemy`, `pydantic_settings`, `google`) en `app/domain/` y `app/application/`.
+3. Ejecuta una prueba automatizada usando `starlette.testclient.TestClient` sobre `/ws/chat` (mockeando `ProcessChatUseCase` o `GeminiLLMAdapter`) que verifique:
+   - Al conectar recibe `event == "connected"` y `status == "idle"`.
+   - Al enviar un mensaje inválido recibe `event == "error"` sin cerrar la conexión.
+   - Al enviar un mensaje válido recibe la secuencia de eventos en orden (`thinking` → `skill_start`/`skill_end` si aplica → `reply` → `idle`).
+4. Entrégame un reporte breve con los archivos modificados/creados y el resultado exacto de las pruebas.

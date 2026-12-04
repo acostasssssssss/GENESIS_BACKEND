@@ -3,6 +3,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.domain.entities.events import EventCallback
 from app.domain.ports.skills import SkillDefinition
 
 ToolExecutor = Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]]
@@ -36,5 +37,6 @@ class LLMProviderPort(ABC):
         tools: list[SkillDefinition] | None = None,
         tool_executor: ToolExecutor | None = None,
         max_tool_rounds: int = 5,
+        on_event: EventCallback | None = None,
     ) -> LLMReply:
         """Genera una respuesta, soportando ciclo de function calling con skills."""
