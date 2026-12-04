@@ -12,3 +12,7 @@ class LLMConfigurationError(DomainError):
 
 class LLMProviderError(DomainError):
     """Se lanza cuando falla la comunicación con el proveedor de LLM."""
+
+
+class TTSProviderError(DomainError):
+    """Se lanza cuando falla la síntesis de voz en el proveedor TTS."""

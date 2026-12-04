@@ -1,14 +1,11 @@
 services:
   - type: web
     name: genesis-backend
-    runtime: python
+    runtime: docker
+    dockerfilePath: ./Dockerfile
     plan: free
-    buildCommand: pip install -r requirements.txt
-    startCommand: alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /health
     envVars:
-      - key: PYTHON_VERSION
-        value: "3.12.5"
       - key: APP_NAME
         value: "GENESIS"
       - key: ENVIRONMENT
@@ -17,6 +14,12 @@ services:
         value: "false"
       - key: GEMINI_MODEL
         value: "gemini-4-hydrogen"
+      - key: TTS_VOICE
+        value: "es-CO-GonzaloNeural"
+      - key: TTS_RATE
+        value: "+0%"
+      - key: TTS_PITCH
+        value: "+0Hz"
       - key: CORS_ORIGINS
         sync: false
       - key: GEMINI_API_KEY

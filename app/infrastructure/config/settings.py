@@ -15,6 +15,9 @@ class Settings(BaseSettings):
     TELEGRAM_BOT_TOKEN: str = ""
     TELEGRAM_WEBHOOK_SECRET: str = ""
     TELEGRAM_ALLOWED_CHAT_IDS: str = ""
+    TTS_VOICE: str = "es-CO-GonzaloNeural"
+    TTS_RATE: str = "+0%"
+    TTS_PITCH: str = "+0Hz"
 
     model_config = SettingsConfigDict(
         env_file=".env",

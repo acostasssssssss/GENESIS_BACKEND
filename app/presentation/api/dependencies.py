@@ -3,12 +3,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.application.use_cases.get_session_history import GetSessionHistoryUseCase
 from app.application.use_cases.process_chat import ProcessChatUseCase
+from app.application.use_cases.synthesize_speech import SynthesizeSpeechUseCase
 from app.domain.ports.llm import LLMProviderPort
 from app.domain.ports.repositories import (
     ConversationRepositoryPort,
     MemoryRepositoryPort,
 )
 from app.domain.ports.skills import SkillRegistryPort
+from app.domain.ports.tts import TTSProviderPort
 from app.infrastructure.llm.gemini_adapter import gemini_adapter
 from app.infrastructure.persistence.sqlalchemy.database import get_db
 from app.infrastructure.persistence.sqlalchemy.repositories import (
@@ -16,6 +18,7 @@ from app.infrastructure.persistence.sqlalchemy.repositories import (
     SQLAlchemyMemoryRepository,
 )
 from app.infrastructure.skills import default_skill_registry
+from app.infrastructure.tts import edge_tts_adapter
 
 
 def get_conversation_repository(
@@ -60,3 +63,13 @@ def get_session_history_use_case(
     ),
 ) -> GetSessionHistoryUseCase:
     return GetSessionHistoryUseCase(conversation_repo=conversation_repo)
+
+
+def get_tts_provider() -> TTSProviderPort:
+    return edge_tts_adapter
+
+
+def get_synthesize_speech_use_case(
+    tts_provider: TTSProviderPort = Depends(get_tts_provider),
+) -> SynthesizeSpeechUseCase:
+    return SynthesizeSpeechUseCase(tts_provider=tts_provider)

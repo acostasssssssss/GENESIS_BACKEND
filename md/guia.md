@@ -19,3 +19,47 @@ Ahora entramos a la Fase 3: Tiempo Real y Canales, dividida en dos lotes cortos:
 Lote 3.1 (este paso): WebSockets en tiempo real (/ws/chat) con emisión de estados en vivo (connected, thinking, running_skill, reply, idle, error). Este es el puente que le dará vida al núcleo holográfico de tu HUD en React.
 
 Lote 3.2 (siguiente): Webhook de Telegram + render.yaml para dejarlo listo para desplegar en Render gratuito.
+
+FRONENT
+Arrancamos la Fase 4: Interfaz HUD Futurista en React, manteniendo la misma disciplina de lotes cortos y Clean Architecture:
+
+Lote 4.0 (este paso): Maqueta del proyecto en GENESIS_FRONTEND (Vite + React + TypeScript + Tailwind CSS + Framer Motion + Lucide) con carpetas de arquitectura limpia y sin lógica de negocio todavía.
+
+Lote 4.1 (Conexión): Tipos de dominio, genesisApiClient (Axios), genesisSocketClient (WebSocket con reconexión) y el hook useGenesisAgent.
+
+Lote 4.2 (Base visual y Layout HUD): Paleta neón/cian, tipografía técnica, grilla tipo centro de mando, StatusHeader y estructura responsiva.
+
+Lote 4.3 (El Núcleo — HoloCore): El protagonista central en SVG/Canvas + Framer Motion con anillos giratorios, partículas y cambios de color/velocidad reactivos a idle, thinking, running_skill y speaking.
+
+Lote 4.4 (Telemetría y Consola): TelemetryPanel (registro en vivo de skills ejecutadas y latencia/estado) + CommandConsole (historial con formato limpio y entrada de comandos) conectados al hook real.
+
+
+Lote 4.5A (este paso): Agregamos el estado listening al dominio y construimos la cámara holográfica + nuevo HoloCore en Canvas 2D con luz volumétrica real, esfera energética 3D, emblema hexagonal G y pedestal luminoso.
+
+Lote 4.5B: Convertimos los laterales en paneles holográficos flotantes en perspectiva 3D:
+
+Izquierda: Estado del sistema, onda de señal, globo/ubicación (Colombia UTC-5), enlace WebSocket y recursos/latencia.
+
+Derecha: Visualización neuronal 3D (malla cerebral luminosa), espectro de frecuencias y log de procesos internos en vivo.
+
+Interacción sin chat fijo: Botón central de voz + subtítulos holográficos limpios (sin asteriscos **) + cajón desplegable opcional para escribir o ver historial.
+
+Fase 5 (Voz Bidireccional Real): Micrófono con análisis de audio en vivo (mueve el núcleo en listening) + respuesta hablada (mueve el núcleo en speaking).
+
+
+
+Lote 5.1 (Backend — GENESIS_BACKEND): Instalamos edge-tts y creamos el módulo de voz neuronal bajo Clean Architecture (POST /voice/speak devolviendo audio MP3 directo desde memoria y GET /voice/voices con las voces en español). Incluimos un limpiador automático de Markdown para que GÉNESIS nunca lea en voz alta símbolos como **, # o bloques de código.
+
+Lote 5.2 (Frontend — GENESIS_FRONTEND): Activamos el botón central del micrófono con Web Speech API (escuchándote en español y mostrando lo que dices en vivo en el subtítulo holográfico), conectamos la reproducción del MP3 del backend con respaldo automático de speechSynthesis, agregamos un selector discreto de voz/silencio y sincronizamos el estado listening / speaking con HoloCore y NeuralPanel (incluyendo interrupción inmediata si le vuelves a hablar mientras responde).
+
+------------------------------------------------------------------------------------------
+
+Esta segunda dirección se acerca mucho más a lo que describes: GÉNESIS como una presencia holográfica, no como un software tradicional.
+
+La idea es que la pantalla se sienta como una sala de control de una inteligencia artificial:
+- Centro: núcleo holográfico que representa la conciencia de GÉNESIS.
+- Izquierda: telemetría, conexión, ubicación y recursos del sistema.
+- Derecha: visualizaciones neuronales y procesos internos.
+- Fondo: entorno oscuro, profundidad y proyección holográfica.
+- Interacción: comandos por voz como mecanismo principal, sin una ventana de chat permanente.
+Mi recomendación es llevarlo todavía más lejos: que el núcleo tenga diferentes estados visuales (esperando, escuchando, pensando, ejecutando y respondiendo). Así GÉNESIS tendría una identidad visual propia, casi como si estuviera vivo.

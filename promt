@@ -1,71 +1,92 @@
 # ROL Y CONTEXTO
-Actúa como un Arquitecto de Software Senior especialista en Python, FastAPI, Clean Architecture, DDD y despliegues en la nube (Render). Seguimos construyendo **GÉNESIS** en:
-`C:\Users\carlos\Desktop\404-API-PY\GENESIS\GENESIS_BACKEND`
+Actúa como un Arquitecto Frontend Senior especialista en React 19, TypeScript, Clean Architecture, Axios y APIs nativas de voz del navegador (`Web Speech API`, `HTMLAudioElement`, `speechSynthesis`).
 
-El Lote 3.1 (WebSockets `/ws/chat` con eventos en tiempo real) ya está verificado. Ahora cerraremos la **Fase 3 — Lote 3.2: Canal de Telegram por Webhook y Configuración de Despliegue en Render**.
+Seguimos construyendo el frontend HUD de **GÉNESIS** en:
+`C:\Users\carlos\Desktop\404-API-PY\GENESIS\GENESIS_FRONTEND`
+
+El backend ya expone `GET /voice/voices` y `POST /voice/speak` (audio MP3 neuronal con `edge-tts`). Ahora ejecutaremos el **Lote 5.2: Control por Voz Bidireccional, Selector de Voz y Sincronización con el Núcleo Holográfico**.
 
 # REGLA ESTRICTA DE ALCANCE
-- Instala únicamente `httpx` en el `venv` y regístrala en `requirements.txt` (para llamadas HTTP asíncronas hacia la API de Telegram sin depender de dependencias transitivas).
-- **REGLA DE DEPENDENCIA ESTRICTA:** `app/domain/` y `app/application/` deben permanecer 100% intactos y libres de `fastapi`, `sqlalchemy`, `pydantic_settings`, `google` y `httpx`.
-- Modifica o crea **únicamente** estos archivos:
-  1. `requirements.txt`
-  2. `.env.example`
-  3. `app/infrastructure/config/settings.py`
-  4. `app/infrastructure/channels/__init__.py` (nuevo)
-  5. `app/infrastructure/channels/telegram_client.py` (nuevo)
-  6. `app/presentation/api/schemas/telegram.py` (nuevo)
-  7. `app/presentation/api/routers/telegram.py`
-  8. `app/main.py` (solo para registrar `telegram.router`)
-  9. `render.yaml`
-- **NO** toques `alembic/`, modelos ORM, `ws.py` ni `chat.py`.
+- **NO** instales nuevas dependencias (`axios`, `framer-motion` y `lucide-react` ya están instalados; la voz usa APIs nativas del navegador).
+- **REGLA DE DEPENDENCIA ESTRICTA:** `src/domain/` debe seguir 100% TypeScript puro (sin `react`, `axios`, `window` ni `import.meta.env`).
+- Crea o modifica **únicamente** estos archivos:
+  1. `src/domain/entities/voice.ts` (nuevo)
+  2. `src/infrastructure/http/genesisApiClient.ts`
+  3. `src/infrastructure/voice/browserVoiceAdapter.ts` (nuevo)
+  4. `src/application/hooks/useGenesisAgent.ts`
+  5. `src/application/hooks/useGenesisVoice.ts` (nuevo)
+  6. `src/presentation/components/hud/StatusHeader.tsx`
+  7. `src/presentation/pages/GenesisHudPage.tsx`
+- **NO** toques `HoloCore.tsx`, `TelemetryPanel.tsx`, `NeuralPanel.tsx`, `CommandConsole.tsx`, `genesisSocketClient.ts` ni `src/index.css`.
 
 # TAREAS A IMPLEMENTAR
 
-1. **Variables de Entorno (`.env.example` y `app/infrastructure/config/settings.py`)**:
-   - Agrega estas 3 variables opcionales (con default `""` para no bloquear el arranque local):
-     - `TELEGRAM_BOT_TOKEN: str = ""`
-     - `TELEGRAM_WEBHOOK_SECRET: str = ""`
-     - `TELEGRAM_ALLOWED_CHAT_IDS: str = ""`
-   - Agrega en `Settings` una propiedad `telegram_allowed_chat_ids_set -> set[int]` que parsee `TELEGRAM_ALLOWED_CHAT_IDS` separado por comas ignorando espacios y valores vacíos.
+1. **Entidades de Dominio (`src/domain/entities/voice.ts` — nuevo)**:
+   - `VoiceOption`: `{ id: string; label: string; locale: string; gender: string }`
+   - `VoicesCatalog`: `{ defaultVoice: string; voices: VoiceOption[] }`
 
-2. **Cliente Asíncrono de Telegram (`app/infrastructure/channels/telegram_client.py`)**:
-   - Crea una clase `TelegramClient` usando `httpx.AsyncClient` con timeout controlado (ej. 15s) y base URL `https://api.telegram.org/bot{token}`.
-   - Implementa:
-     - `async def send_chat_action(chat_id: int, action: str = "typing") -> None`: envía el indicador de "escribiendo..." sin romper el flujo si falla.
-     - `async def send_message(chat_id: int, text: str) -> None`: divide automáticamente textos largos en fragmentos de máximo 4000 caracteres (límite de Telegram: 4096) y los envía en orden.
-   - Si `TELEGRAM_BOT_TOKEN` está vacío, lanza un `RuntimeError` claro al intentar enviar.
+2. **Cliente HTTP (`src/infrastructure/http/genesisApiClient.ts`)**:
+   - Agrega y exporta:
+     - `getVoices(): Promise<VoicesCatalog>` → `GET /voice/voices` (mapeando `default_voice` a `defaultVoice`).
+     - `synthesizeSpeech(text: string, voice?: string): Promise<Blob>` → `POST /voice/speak` con `{ text, voice }` y `responseType: 'blob'`, timeout de `25000` ms.
 
-3. **Esquemas y Router de Telegram (`schemas/telegram.py`, `routers/telegram.py` y `main.py`)**:
-   - En `app/presentation/api/schemas/telegram.py`, modela lo mínimo necesario del payload de Telegram (`TelegramChat`, `TelegramMessage`, `TelegramUpdate`) con `ConfigDict(extra="ignore")` para aceptar cualquier actualización sin errores de validación.
-   - En `app/presentation/api/routers/telegram.py`:
-     - Crea `APIRouter(prefix="/telegram", tags=["Telegram"])` con `POST /telegram/webhook`.
-     - **Seguridad del webhook:** Si `settings.TELEGRAM_WEBHOOK_SECRET` está configurado, valida el header `X-Telegram-Bot-Api-Secret-Token` usando `hmac.compare_digest`; si no coincide, responde HTTP `403`.
-     - Si el update no trae mensaje de texto válido (ej. stickers, fotos sin texto o mensajes vacíos), responde HTTP `200` con `{"ok": True, "ignored": True}`.
-     - **Control de acceso:** Si `settings.telegram_allowed_chat_ids_set` no está vacío y `chat_id` no pertenece al conjunto, registra un log de advertencia y responde HTTP `200` con `{"ok": True, "ignored": True}` (no lances 403 aquí para evitar reintentos infinitos de Telegram).
-     - Si `TELEGRAM_BOT_TOKEN` no está configurado, responde HTTP `503`.
-     - Flujo normal:
-       1. Envía `send_chat_action(chat_id, "typing")`.
-       2. Usa `session_id = f"tg-{chat_id}"` y `channel = "telegram"` para mantener conversación persistente por chat en Neon.
-       3. Ejecuta `ProcessChatUseCase` inyectado vía `Depends(get_process_chat_use_case)`.
-       4. Envía `output.reply` al usuario con `TelegramClient.send_message(...)`.
-       5. Si ocurre un error controlado del LLM (`LLMConfigurationError`, `LLMProviderError`), avisa al usuario por Telegram con un mensaje breve de error y devuelve HTTP `200` `{"ok": True}` para evitar bucles de reintento de Telegram.
-   - Registra `telegram.router` en `app/main.py`.
+3. **Adaptador de Voz del Navegador (`src/infrastructure/voice/browserVoiceAdapter.ts` — nuevo)**:
+   - Define interfaces TypeScript locales mínimas para `SpeechRecognition` / `webkitSpeechRecognition` para evitar errores de compilación en `tsc --noEmit` sin instalar `@types/dom-speech-recognition`.
+   - Implementa una clase o módulo limpio `BrowserVoiceAdapter` con:
+     - `isRecognitionSupported(): boolean`
+     - `startListening(options: { lang?: string; onInterim: (text: string) => void; onFinal: (text: string) => void; onEnd: () => void; onError: (msg: string) => void }): void`:
+       - Configura `lang = 'es-CO'`, `continuous = false`, `interimResults = true`.
+       - Emite transcripciones parciales en tiempo real (`onInterim`) y al finalizar el enunciado llama `onFinal(transcript.trim())`.
+     - `stopListening(): void`
+     - `playAudioBlob(blob: Blob, callbacks: { onStart?: () => void; onEnd?: () => void; onError?: (msg: string) => void }): Promise<void>`:
+       - Detiene cualquier reproducción previa antes de iniciar.
+       - Crea `URL.createObjectURL(blob)` sobre un `HTMLAudioElement`, lo reproduce y **siempre** libera memoria con `URL.revokeObjectURL(url)` en `onended`, `onerror` o `stopSpeaking()`.
+     - `speakFallback(text: string, callbacks: { onStart?: () => void; onEnd?: () => void }): void`:
+       - Usa `window.speechSynthesis` (seleccionando una voz en español `es-` si existe) como respaldo automático si `/voice/speak` falla o no responde.
+     - `stopSpeaking(): void`: detiene tanto el `HTMLAudioElement` actual (revocando su Object URL) como `window.speechSynthesis.cancel()`.
 
-4. **Configuración de Render (`render.yaml`)**:
-   - Define un servicio web Python listo para el plan gratuito de Render (`plan: free`):
-     - `name: genesis-backend`
-     - `runtime: python`
-     - `buildCommand: pip install -r requirements.txt`
-     - `startCommand: alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT`
-     - `healthCheckPath: /health`
-     - `envVars`: configura `PYTHON_VERSION` (`3.12.5`), `APP_NAME` (`GENESIS`), `ENVIRONMENT` (`production`), `DEBUG` (`false`), `GEMINI_MODEL` (`gemini-4-hydrogen`), y declara con `sync: false` los secretos (`CORS_ORIGINS`, `GEMINI_API_KEY`, `DATABASE_URL`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `TELEGRAM_ALLOWED_CHAT_IDS`).
+4. **Exponer Respuesta Viva en `src/application/hooks/useGenesisAgent.ts`**:
+   - Agrega un estado mínimo `latestLiveReply: ChatMessage | null` que **solo** se actualice cuando llegue un evento `reply` en vivo por WebSocket (y se limpie en `resetSession()`), de modo que el historial cargado por `getSessionHistory()` al recargar la página **nunca** dispare la voz automáticamente.
+   - Mantén intactas el resto de propiedades y acciones del hook.
+
+5. **Hook Orquestador de Voz (`src/application/hooks/useGenesisVoice.ts` — nuevo)**:
+   - Recibe `{ onTranscriptReady: (text: string) => void }`.
+   - Maneja:
+     - `isSupported: boolean` (soporte de micrófono en el navegador)
+     - `isListening: boolean`
+     - `isSpeaking: boolean`
+     - `isVoiceEnabled: boolean` (guardado en `localStorage` bajo `'genesis_voice_enabled'`, `true` por defecto)
+     - `interimTranscript: string` (texto que el usuario está diciendo en vivo)
+     - `voices: VoiceOption[]`
+     - `selectedVoice: string` (guardado en `localStorage` bajo `'genesis_voice_id'`, inicializado con `defaultVoice` desde `getVoices()`)
+     - `voiceError: string | null`
+   - Al montar: carga el catálogo de voces con `getVoices()` (si falla, no rompe el HUD y usa `es-CO-GonzaloNeural` como default). Al desmontar: detiene escucha y audio.
+   - Expón acciones limpias:
+     - `toggleListening()`: si ya está escuchando, detiene; si está hablando, interrumpe inmediatamente el audio (`stopSpeaking()`) y empieza a escuchar (barge-in). Al recibir `onFinal` con texto no vacío, llama `onTranscriptReady(text)`.
+     - `speak(text: string)`: si `!isVoiceEnabled` o texto vacío, retorna. Llama a `synthesizeSpeech(text, selectedVoice)` y reproduce con `playAudioBlob(...)`; si la petición falla, activa automáticamente `speakFallback(text, ...)` registrando el aviso sin bloquear al usuario.
+     - `stopSpeaking()`
+     - `toggleVoiceEnabled()` (si se desactiva mientras habla, corta el audio de inmediato)
+     - `setSelectedVoice(voiceId: string)`
+
+6. **Controles Discretos en `StatusHeader.tsx` y Escenario Vivo en `GenesisHudPage.tsx`**:
+   - En `StatusHeader.tsx`: agrega props opcionales/requeridas para el control de voz sin recargar la estética minimalista:
+     - Botón de audio (`Volume2` / `VolumeX` de `lucide-react`) para activar/silenciar las respuestas habladas.
+     - Selector compacto translúcido (`.holo-glass-3d` o `<select>` estilizado oscuro) para elegir la voz neuronal (`es-CO-GonzaloNeural`, `es-ES-AlvaroNeural`, etc.) cuando `voices.length > 0`.
+   - En `GenesisHudPage.tsx`:
+     - Conecta `useGenesisVoice({ onTranscriptReady: sendMessage })`.
+     - Con un `useEffect` sobre `latestLiveReply`, llama a `speak(latestLiveReply.content)` cada vez que llegue una respuesta nueva en vivo (usando un `useRef` con el `id` del último mensaje hablado para evitar repeticiones en React StrictMode).
+     - Calcula `effectiveAgentStatus: AgentStatus`:
+       - Si `isListening` → `'listening'`
+       - Si no, si `isSpeaking` → `'speaking'`
+       - Si no → `agentStatus`
+       Pasa `effectiveAgentStatus` a `HoloCore`, `TelemetryPanel` y `NeuralPanel` para que todo el centro de mando reaccione al audio real.
+     - **Subtítulo holográfico vivo:** mientras `isListening` esté activo, muestra `interimTranscript || 'Escuchando...'` con estilo cian brillante; si está hablando o en espera, muestra la última respuesta de GÉNESIS como hasta ahora.
+     - **Botón central de Micrófono en el dock inferior:**
+       - Ya habilitado (deshabilitado solo si `!isSupported` o `connectionState !== 'connected'`).
+       - Animación pulsante viva en cian/turquesa cuando `isListening === true` (con icono `MicOff` o `Square` para detener) y botón discreto para detener audio si `isSpeaking === true`.
 
 # VERIFICACIÓN OBLIGATORIA
-1. Verifica en el `venv` que `app.main:app` importa sin errores y que `POST /telegram/webhook` aparece en OpenAPI.
-2. Ejecuta el chequeo AST confirmando **0 imports prohibidos** (`fastapi`, `sqlalchemy`, `pydantic_settings`, `google`, `httpx`) en `app/domain/` y `app/application/`.
-3. Ejecuta pruebas con `TestClient` sobre `POST /telegram/webhook` (mockeando `TelegramClient` y `ProcessChatUseCase`) validando:
-   - Header secreto inválido → HTTP `403`.
-   - Chat ID no autorizado (cuando hay allowlist) → HTTP `200` con `ignored: True` sin invocar al LLM.
-   - Mensaje de texto válido de chat autorizado → invoca `ProcessChatUseCase` con `session_id="tg-<chat_id>"` y `channel="telegram"`, envía respuesta por `TelegramClient` y retorna HTTP `200`.
-4. Valida que `render.yaml` es sintácticamente correcto.
-5. Entrégame un reporte breve con la versión de `httpx`, archivos creados/modificados y el resultado de las verificaciones.
+1. Ejecuta `npx tsc --noEmit && npm run build` y confirma 0 errores de TypeScript.
+2. Verifica que `src/domain/` sigue 100% puro (0 imports de `react`, `axios`, `window` o `import.meta.env`).
+3. Verifica que `browserVoiceAdapter.ts` llama a `URL.revokeObjectURL` al detener o finalizar el audio y que `useGenesisVoice.ts` limpia escucha y audio en el cleanup de `useEffect`.
+4. Entrégame un reporte breve con los archivos creados/modificados y el resultado del build.
