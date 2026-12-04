@@ -8,13 +8,10 @@ from app.infrastructure.config.settings import settings
 
 logger = logging.getLogger(__name__)
 
+DEFAULT_FALLBACK_VOICE = "es-CO-SalomeNeural"
+
 CURATED_SPANISH_VOICES: tuple[VoiceOption, ...] = (
-    VoiceOption(
-        id="es-CO-GonzaloNeural",
-        label="Gonzalo (Colombia • Masculina)",
-        locale="es-CO",
-        gender="Male",
-    ),
+    # Voces femeninas en español (verificadas en edge-tts)
     VoiceOption(
         id="es-CO-SalomeNeural",
         label="Salomé (Colombia • Femenina)",
@@ -22,22 +19,59 @@ CURATED_SPANISH_VOICES: tuple[VoiceOption, ...] = (
         gender="Female",
     ),
     VoiceOption(
-        id="es-ES-AlvaroNeural",
-        label="Álvaro (España • Masculina / Tono Asistente)",
-        locale="es-ES",
-        gender="Male",
-    ),
-    VoiceOption(
-        id="es-MX-JorgeNeural",
-        label="Jorge (México • Masculina)",
-        locale="es-MX",
-        gender="Male",
-    ),
-    VoiceOption(
         id="es-MX-DaliaNeural",
         label="Dalia (México • Femenina)",
         locale="es-MX",
         gender="Female",
+    ),
+    VoiceOption(
+        id="es-ES-ElviraNeural",
+        label="Elvira (España • Femenina)",
+        locale="es-ES",
+        gender="Female",
+    ),
+    VoiceOption(
+        id="es-US-PalomaNeural",
+        label="Paloma (Neutro • Femenina)",
+        locale="es-US",
+        gender="Female",
+    ),
+    VoiceOption(
+        id="es-ES-XimenaNeural",
+        label="Ximena (España • Femenina)",
+        locale="es-ES",
+        gender="Female",
+    ),
+    VoiceOption(
+        id="es-AR-ElenaNeural",
+        label="Elena (Argentina • Femenina)",
+        locale="es-AR",
+        gender="Female",
+    ),
+    VoiceOption(
+        id="es-CL-CatalinaNeural",
+        label="Catalina (Chile • Femenina)",
+        locale="es-CL",
+        gender="Female",
+    ),
+    VoiceOption(
+        id="es-VE-PaolaNeural",
+        label="Paola (Venezuela • Femenina)",
+        locale="es-VE",
+        gender="Female",
+    ),
+    # Voces masculinas para variedad
+    VoiceOption(
+        id="es-CO-GonzaloNeural",
+        label="Gonzalo (Colombia • Masculina)",
+        locale="es-CO",
+        gender="Male",
+    ),
+    VoiceOption(
+        id="es-ES-AlvaroNeural",
+        label="Álvaro (España • Masculina / Tono Asistente)",
+        locale="es-ES",
+        gender="Male",
     ),
 )
 
@@ -51,7 +85,7 @@ class EdgeTTSAdapter(TTSProviderPort):
     ) -> None:
         self._default_voice = (
             (default_voice or settings.TTS_VOICE or "").strip()
-            or "es-CO-GonzaloNeural"
+            or DEFAULT_FALLBACK_VOICE
         )
         self._default_rate = (
             (default_rate or settings.TTS_RATE or "").strip() or "+0%"

@@ -1,92 +1,50 @@
 # ROL Y CONTEXTO
-Actúa como un Arquitecto Frontend Senior especialista en React 19, TypeScript, Clean Architecture, Axios y APIs nativas de voz del navegador (`Web Speech API`, `HTMLAudioElement`, `speechSynthesis`).
+Actúa como un Arquitecto Frontend Senior especialista en React 19, TypeScript, Clean Architecture y `Web Speech API`.
 
-Seguimos construyendo el frontend HUD de **GÉNESIS** en:
+Seguimos mejorando **GÉNESIS** en:
 `C:\Users\carlos\Desktop\404-API-PY\GENESIS\GENESIS_FRONTEND`
 
-El backend ya expone `GET /voice/voices` y `POST /voice/speak` (audio MP3 neuronal con `edge-tts`). Ahora ejecutaremos el **Lote 5.2: Control por Voz Bidireccional, Selector de Voz y Sincronización con el Núcleo Holográfico**.
+Ejecutaremos el **Lote 6.5B: Dictado Inteligente con Tolerancia a Pausas (Modo Continuo + Temporizador de Silencio)**.
 
 # REGLA ESTRICTA DE ALCANCE
-- **NO** instales nuevas dependencias (`axios`, `framer-motion` y `lucide-react` ya están instalados; la voz usa APIs nativas del navegador).
-- **REGLA DE DEPENDENCIA ESTRICTA:** `src/domain/` debe seguir 100% TypeScript puro (sin `react`, `axios`, `window` ni `import.meta.env`).
-- Crea o modifica **únicamente** estos archivos:
-  1. `src/domain/entities/voice.ts` (nuevo)
-  2. `src/infrastructure/http/genesisApiClient.ts`
-  3. `src/infrastructure/voice/browserVoiceAdapter.ts` (nuevo)
-  4. `src/application/hooks/useGenesisAgent.ts`
-  5. `src/application/hooks/useGenesisVoice.ts` (nuevo)
-  6. `src/presentation/components/hud/StatusHeader.tsx`
-  7. `src/presentation/pages/GenesisHudPage.tsx`
-- **NO** toques `HoloCore.tsx`, `TelemetryPanel.tsx`, `NeuralPanel.tsx`, `CommandConsole.tsx`, `genesisSocketClient.ts` ni `src/index.css`.
+- **NO** instales nuevas dependencias.
+- **NO** toques `src/domain/`, `HoloCore.tsx`, `TelemetryPanel.tsx`, `NeuralPanel.tsx`, `StatusHeader.tsx`, `CommandConsole.tsx` ni `src/index.css`.
+- Modifica **únicamente** estos 3 archivos:
+  1. `src/infrastructure/voice/browserVoiceAdapter.ts`
+  2. `src/application/hooks/useGenesisVoice.ts`
+  3. `src/presentation/pages/GenesisHudPage.tsx`
 
 # TAREAS A IMPLEMENTAR
 
-1. **Entidades de Dominio (`src/domain/entities/voice.ts` — nuevo)**:
-   - `VoiceOption`: `{ id: string; label: string; locale: string; gender: string }`
-   - `VoicesCatalog`: `{ defaultVoice: string; voices: VoiceOption[] }`
+1. **Dictado Continuo con Temporizador de Silencio (`src/infrastructure/voice/browserVoiceAdapter.ts`)**:
+   - Cambia `recognition.continuous = true` y mantén `recognition.interimResults = true` y `lang = 'es-CO'`.
+   - Agrega un parámetro opcional `silenceTimeoutMs?: number` (default `2400` ms) en `startListening(...)`.
+   - **Acumulación sin cortes prematuros:**
+     - Mantén un buffer interno para los segmentos finalizados (`finalTranscript`) y el segmento parcial actual (`interimTranscript`).
+     - En cada evento `onresult`: reconstruye el texto completo acumulado (`[finalTranscript, interimTranscript].filter(Boolean).join(' ').trim()`), emítelo inmediatamente a `onInterim(fullText)` y **reinicia el `setTimeout` de silencio (`2400ms`)**.
+     - El temporizador de silencio solo empieza a correr una vez que el usuario ya pronunció al menos una palabra (si aún no habla, no lo cortes a los 2.4s).
+   - **Entrega única garantizada (`hasDeliveredFinal`):**
+     - Cuando el temporizador de silencio expire y exista texto acumulado, detén el reconocimiento y dispara `onFinal(fullText)` **una sola vez**.
+     - Agrega un método `stopListening(options?: { commit?: boolean }): void` (default `commit: true`):
+       - Si `commit === true` y hay texto acumulado sin enviar, dispara `onFinal(fullText)` antes de cerrar.
+       - Si `commit === false` (cancelación manual), descarta el buffer, limpia el temporizador y cierra sin disparar `onFinal`.
+     - Si el navegador cierra el reconocimiento inesperadamente (`onend`) mientras había texto acumulado y aún no se entregó, haz commit seguro de `fullText` (o respeta `hasDeliveredFinal` para nunca enviar el mismo mensaje dos veces).
+   - Asegúrate de limpiar siempre el `silenceTimer` en `onend`, `onerror` y `stopListening`.
 
-2. **Cliente HTTP (`src/infrastructure/http/genesisApiClient.ts`)**:
-   - Agrega y exporta:
-     - `getVoices(): Promise<VoicesCatalog>` → `GET /voice/voices` (mapeando `default_voice` a `defaultVoice`).
-     - `synthesizeSpeech(text: string, voice?: string): Promise<Blob>` → `POST /voice/speak` con `{ text, voice }` y `responseType: 'blob'`, timeout de `25000` ms.
+2. **Hook `src/application/hooks/useGenesisVoice.ts`**:
+   - Actualiza `toggleListening()` para que:
+     - Si está escuchando, llame `stopListening({ commit: true })` (envía de inmediato lo que ya dictaste sin tener que esperar los 2.4s).
+     - Si no está escuchando, haga barge-in (`stopSpeaking()`) e inicie `startListening({ silenceTimeoutMs: 2400, ... })`.
+   - Agrega una acción `cancelListening()` que llame `stopListening({ commit: false })` y limpie `interimTranscript`, por si el usuario decide cancelar lo que estaba dictando sin enviarlo.
+   - Expón `cancelListening` en el retorno del hook.
 
-3. **Adaptador de Voz del Navegador (`src/infrastructure/voice/browserVoiceAdapter.ts` — nuevo)**:
-   - Define interfaces TypeScript locales mínimas para `SpeechRecognition` / `webkitSpeechRecognition` para evitar errores de compilación en `tsc --noEmit` sin instalar `@types/dom-speech-recognition`.
-   - Implementa una clase o módulo limpio `BrowserVoiceAdapter` con:
-     - `isRecognitionSupported(): boolean`
-     - `startListening(options: { lang?: string; onInterim: (text: string) => void; onFinal: (text: string) => void; onEnd: () => void; onError: (msg: string) => void }): void`:
-       - Configura `lang = 'es-CO'`, `continuous = false`, `interimResults = true`.
-       - Emite transcripciones parciales en tiempo real (`onInterim`) y al finalizar el enunciado llama `onFinal(transcript.trim())`.
-     - `stopListening(): void`
-     - `playAudioBlob(blob: Blob, callbacks: { onStart?: () => void; onEnd?: () => void; onError?: (msg: string) => void }): Promise<void>`:
-       - Detiene cualquier reproducción previa antes de iniciar.
-       - Crea `URL.createObjectURL(blob)` sobre un `HTMLAudioElement`, lo reproduce y **siempre** libera memoria con `URL.revokeObjectURL(url)` en `onended`, `onerror` o `stopSpeaking()`.
-     - `speakFallback(text: string, callbacks: { onStart?: () => void; onEnd?: () => void }): void`:
-       - Usa `window.speechSynthesis` (seleccionando una voz en español `es-` si existe) como respaldo automático si `/voice/speak` falla o no responde.
-     - `stopSpeaking(): void`: detiene tanto el `HTMLAudioElement` actual (revocando su Object URL) como `window.speechSynthesis.cancel()`.
-
-4. **Exponer Respuesta Viva en `src/application/hooks/useGenesisAgent.ts`**:
-   - Agrega un estado mínimo `latestLiveReply: ChatMessage | null` que **solo** se actualice cuando llegue un evento `reply` en vivo por WebSocket (y se limpie en `resetSession()`), de modo que el historial cargado por `getSessionHistory()` al recargar la página **nunca** dispare la voz automáticamente.
-   - Mantén intactas el resto de propiedades y acciones del hook.
-
-5. **Hook Orquestador de Voz (`src/application/hooks/useGenesisVoice.ts` — nuevo)**:
-   - Recibe `{ onTranscriptReady: (text: string) => void }`.
-   - Maneja:
-     - `isSupported: boolean` (soporte de micrófono en el navegador)
-     - `isListening: boolean`
-     - `isSpeaking: boolean`
-     - `isVoiceEnabled: boolean` (guardado en `localStorage` bajo `'genesis_voice_enabled'`, `true` por defecto)
-     - `interimTranscript: string` (texto que el usuario está diciendo en vivo)
-     - `voices: VoiceOption[]`
-     - `selectedVoice: string` (guardado en `localStorage` bajo `'genesis_voice_id'`, inicializado con `defaultVoice` desde `getVoices()`)
-     - `voiceError: string | null`
-   - Al montar: carga el catálogo de voces con `getVoices()` (si falla, no rompe el HUD y usa `es-CO-GonzaloNeural` como default). Al desmontar: detiene escucha y audio.
-   - Expón acciones limpias:
-     - `toggleListening()`: si ya está escuchando, detiene; si está hablando, interrumpe inmediatamente el audio (`stopSpeaking()`) y empieza a escuchar (barge-in). Al recibir `onFinal` con texto no vacío, llama `onTranscriptReady(text)`.
-     - `speak(text: string)`: si `!isVoiceEnabled` o texto vacío, retorna. Llama a `synthesizeSpeech(text, selectedVoice)` y reproduce con `playAudioBlob(...)`; si la petición falla, activa automáticamente `speakFallback(text, ...)` registrando el aviso sin bloquear al usuario.
-     - `stopSpeaking()`
-     - `toggleVoiceEnabled()` (si se desactiva mientras habla, corta el audio de inmediato)
-     - `setSelectedVoice(voiceId: string)`
-
-6. **Controles Discretos en `StatusHeader.tsx` y Escenario Vivo en `GenesisHudPage.tsx`**:
-   - En `StatusHeader.tsx`: agrega props opcionales/requeridas para el control de voz sin recargar la estética minimalista:
-     - Botón de audio (`Volume2` / `VolumeX` de `lucide-react`) para activar/silenciar las respuestas habladas.
-     - Selector compacto translúcido (`.holo-glass-3d` o `<select>` estilizado oscuro) para elegir la voz neuronal (`es-CO-GonzaloNeural`, `es-ES-AlvaroNeural`, etc.) cuando `voices.length > 0`.
-   - En `GenesisHudPage.tsx`:
-     - Conecta `useGenesisVoice({ onTranscriptReady: sendMessage })`.
-     - Con un `useEffect` sobre `latestLiveReply`, llama a `speak(latestLiveReply.content)` cada vez que llegue una respuesta nueva en vivo (usando un `useRef` con el `id` del último mensaje hablado para evitar repeticiones en React StrictMode).
-     - Calcula `effectiveAgentStatus: AgentStatus`:
-       - Si `isListening` → `'listening'`
-       - Si no, si `isSpeaking` → `'speaking'`
-       - Si no → `agentStatus`
-       Pasa `effectiveAgentStatus` a `HoloCore`, `TelemetryPanel` y `NeuralPanel` para que todo el centro de mando reaccione al audio real.
-     - **Subtítulo holográfico vivo:** mientras `isListening` esté activo, muestra `interimTranscript || 'Escuchando...'` con estilo cian brillante; si está hablando o en espera, muestra la última respuesta de GÉNESIS como hasta ahora.
-     - **Botón central de Micrófono en el dock inferior:**
-       - Ya habilitado (deshabilitado solo si `!isSupported` o `connectionState !== 'connected'`).
-       - Animación pulsante viva en cian/turquesa cuando `isListening === true` (con icono `MicOff` o `Square` para detener) y botón discreto para detener audio si `isSpeaking === true`.
+3. **Feedback Claro en el HUD (`src/presentation/pages/GenesisHudPage.tsx`)**:
+   - Mientras `isListening === true`:
+     - En el subtítulo holográfico vivo, muestra el texto completo que se va construyendo (`interimTranscript`) o `"Escuchando... haz pausas con calma al hablar"` si aún no detecta palabras.
+     - En el dock inferior junto al botón de micrófono activo, agrega un botón discreto de **Cancelar (`X`)** que llame a `cancelListening()` (y el botón principal del micrófono cuando está escuchando actúa como **"Enviar ahora"** con tooltip claro).
 
 # VERIFICACIÓN OBLIGATORIA
 1. Ejecuta `npx tsc --noEmit && npm run build` y confirma 0 errores de TypeScript.
-2. Verifica que `src/domain/` sigue 100% puro (0 imports de `react`, `axios`, `window` o `import.meta.env`).
-3. Verifica que `browserVoiceAdapter.ts` llama a `URL.revokeObjectURL` al detener o finalizar el audio y que `useGenesisVoice.ts` limpia escucha y audio en el cleanup de `useEffect`.
-4. Entrégame un reporte breve con los archivos creados/modificados y el resultado del build.
+2. Verifica que `src/domain/` sigue intacto y puro.
+3. Confirma que `browserVoiceAdapter.ts` limpia el temporizador de silencio (`clearTimeout`) y protege contra doble envío (`hasDeliveredFinal`).
+4. Entrégame un reporte breve con los archivos modificados y el resultado del build.

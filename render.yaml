@@ -15,7 +15,7 @@ services:
       - key: GEMINI_MODEL
         value: "gemini-4-hydrogen"
       - key: TTS_VOICE
-        value: "es-CO-GonzaloNeural"
+        value: "es-CO-SalomeNeural"
       - key: TTS_RATE
         value: "+0%"
       - key: TTS_PITCH
