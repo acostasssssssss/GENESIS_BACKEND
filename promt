@@ -1,33 +1,55 @@
 # ROL Y CONTEXTO
-Actúa como un Arquitecto Backend Senior especialista en Python, FastAPI y Clean Architecture en:
+Actúa como un Arquitecto Backend Senior especialista en Python 3.12, FastAPI asíncrono, Clean Architecture, DDD y optimización de contexto para LLMs.
+
+Seguimos construyendo **GÉNESIS** en:
 `C:\Users\carlos\Desktop\404-API-PY\GENESIS\GENESIS_BACKEND`
 
-Ejecutaremos el **Lote 8.3B: Conexión de WebSocket (`/ws/chat`) y Telegram a `get_llm_provider()` + Verificación de Modelos Reales en Groq**.
+Las Fases 1 a 8 están completadas (Clean Architecture, Neon PostgreSQL, memoria personal, voz `edge-tts` y orquestador multi-LLM `Groq → Gemini`). Ahora iniciamos la **Fase 9 — Lote 9.1: Semilla de Modo Híbrido (`GENESIS_MODE`) + Skill Asíncrona de Búsqueda Web (`web_search`)**.
 
 # REGLA ESTRICTA DE ALCANCE
-- **NO** instales nuevas dependencias.
-- **NO** toques `app/domain/`, `app/application/`, `alembic/`, `voice.py` ni `memory.py`.
-- Modifica **únicamente** los archivos estrictamente necesarios:
-  1. `app/presentation/api/routers/ws.py`
-  2. `app/presentation/api/routers/telegram.py` (solo si todavía instancia `GeminiLLMAdapter` directamente en lugar de usar `get_llm_provider()`)
-  3. `app/infrastructure/llm/openai_compatible_adapter.py` (limpieza defensiva de bloques `<think>...</think>` si un modelo de razonamiento los incluye en `content`)
-  4. `app/infrastructure/config/settings.py`, `.env.example` y `render.yaml` (solo para actualizar `GROQ_MODEL` y `GROQ_FALLBACK_MODELS` con los IDs exactos verificados en el paso 1)
+- **NO** instales nuevas dependencias (usa `httpx.AsyncClient` y librería estándar de Python).
+- **REGLA DE DEPENDENCIA ESTRICTA:** `app/domain/` y `app/application/` deben permanecer 100% libres de `fastapi`, `sqlalchemy`, `pydantic_settings`, `google`, `httpx` y `edge_tts`.
+- Modifica o crea **únicamente** estos archivos:
+  1. `app/infrastructure/config/settings.py`
+  2. `.env.example` y `render.yaml`
+  3. `app/infrastructure/skills/web_search_skill.py` (nuevo)
+  4. `app/infrastructure/skills/registry.py` y `app/infrastructure/skills/__init__.py`
+  5. `app/infrastructure/config/prompts.py`
+- **NO** toques `alembic/`, modelos ORM, `voice.py`, `memory.py`, `ws.py`, `telegram.py` ni adaptadores LLM.
 
 # TAREAS A IMPLEMENTAR
 
-1. **Consultar Modelos Reales de la Cuenta Groq**:
-   - Ejecuta un script corto en Python dentro del `venv` leyendo `GROQ_API_KEY` desde `.env` para llamar a `GET https://api.groq.com/openai/v1/models` y listar los IDs exactos disponibles en la cuenta (sin imprimir la API key).
-   - Identifica los IDs exactos correspondientes a **GPT OSS 120B**, **GPT OSS 20B**, **Qwen 3.8 27B** y verifica si `llama-3.3-70b-versatile` / `llama-3.1-8b-instant` también siguen activos.
-   - Si los modelos `GPT OSS 120B` y `GPT OSS 20B` están disponibles, configura `GROQ_MODEL` con el ID exacto de `GPT OSS 120B` y `GROQ_FALLBACK_MODELS` con `GPT OSS 20B` (y `Qwen 3.8 27B` o `llama-3.3-70b-versatile` si está disponible) como cadena por defecto en `settings.py`, `.env.example` y `render.yaml`.
+1. **Configuración Híbrida y de Búsqueda (`settings.py`, `.env.example`, `render.yaml`)**:
+   - Agrega en `Settings`:
+     - `GENESIS_MODE: str = "local"` (valores esperados: `"local"` o `"cloud"`, normalizado a minúsculas; servirá para habilitar/deshabilitar skills de escritorio en Fase 10).
+     - `TAVILY_API_KEY: str = ""` (opcional; si el usuario la configura, `web_search` usa Tavily Search API optimizada para IA; si está vacía, usa automáticamente un motor gratuito sin API key).
+     - `WEB_SEARCH_TIMEOUT_SECONDS: float = 8.0`
+   - Documenta estas variables en `.env.example` y `render.yaml` (en `render.yaml` deja `GENESIS_MODE=cloud`).
 
-2. **Conectar WebSocket (`/ws/chat`) y Telegram al Orquestador Híbrido**:
-   - En `app/presentation/api/routers/ws.py` (y en `telegram.py` si aplica), reemplaza cualquier uso directo de `GeminiLLMAdapter` por `get_llm_provider()` para que todo el tráfico (HTTP, WebSocket del HUD y Telegram) use la cadena configurada (`Groq → Gemini`).
+2. **Skill Asíncrona `WebSearchSkill` (`app/infrastructure/skills/web_search_skill.py` — nuevo)**:
+   - Implementa la interfaz de Skill existente (inspecciona primero `system_info_skill.py` / `memory_skill.py` para respetar exactamente la firma y el esquema de parámetros).
+   - **Nombre:** `web_search`
+   - **Parámetros:**
+     - `query: str` (obligatorio, consulta de búsqueda limpia).
+     - `max_results: int = 3` (opcional, acotado entre `1` y `5`).
+   - **Ejecución 100% asíncrona con `httpx.AsyncClient` y timeout estricto (`WEB_SEARCH_TIMEOUT_SECONDS`):**
+     - **Ruta A (si `TAVILY_API_KEY` está configurada):** `POST https://api.tavily.com/search` con `search_depth="basic"`, `max_results`, `include_answer=True`.
+     - **Ruta B (Fallback gratuito sin API key):** Consulta a DuckDuckGo HTML (`https://html.duckduckgo.com/html/` con `User-Agent` estándar y parseo ligero con `html.parser` o `re` de librería estándar) para extraer título, URL y snippet real de los primeros resultados.
+   - **Protección de cuota de tokens (muy importante):**
+     - Sanitiza HTML/espacios extra y recorta cada snippet a un máximo de ~220 caracteres y el resultado total devuelto al LLM a ~1,400 caracteres, para no saturar el límite de 8,000 TPM de Groq y mantener baja la latencia de voz.
+   - **Manejo de errores limpio:** Si hay timeout o error de red, devuelve un mensaje estructurado claro (sin tumbar el flujo de chat) para que GÉNESIS informe naturalmente que no pudo consultar internet en ese momento.
 
-3. **Filtro Defensivo de Razonamiento (`openai_compatible_adapter.py`)**:
-   - Agrega un helper limpio (usando `re` estándar) que elimine bloques `<think>...</think>` al inicio o dentro del texto final antes de devolver `LLMReply.content`, evitando que modelos de razonamiento filtren texto interno al subtítulo o a la voz.
+3. **Registro en `SkillRegistry`**:
+   - Registra `WebSearchSkill` en `app/infrastructure/skills/registry.py` (disponible tanto en modo `local` como `cloud`) junto a `get_system_info`, `save_memory_fact` y `delete_memory_fact`.
+
+4. **Actualización del System Prompt (`app/infrastructure/config/prompts.py`)**:
+   - Agrega una instrucción breve y clara indicando que cuando el usuario pregunte por datos actuales, noticias, precios, clima, resultados o información reciente que cambie en el tiempo, use `web_search` y luego resuma la respuesta en 1 a 3 frases naturales para voz (sin leer URLs completas en voz alta).
 
 # VERIFICACIÓN OBLIGATORIA
-1. Verifica que `app.main:app` importa sin errores y que ni `ws.py` ni `telegram.py` instancian `GeminiLLMAdapter` directamente.
+1. Verifica que `app.main:app` importa sin errores y que `SkillRegistry` lista: `['get_system_info', 'save_memory_fact', 'delete_memory_fact', 'web_search']`.
 2. Ejecuta el chequeo AST de pureza confirmando **0 imports prohibidos** en `app/domain/` y `app/application/`.
-3. Realiza una prueba real rápida de 1 solo mensaje de prueba contra Groq (o prueba unitaria si `GROQ_API_KEY` aún no está en `.env`) confirmando que el modelo principal responde sin errores.
-4. Entrégame un reporte breve con los IDs exactos de modelos encontrados en Groq, los valores recomendados para `.env` y el resultado de las verificaciones.
+3. Ejecuta pruebas unitarias (mockeando `httpx.AsyncClient`) validando:
+   - Modo Tavily (cuando hay `TAVILY_API_KEY`): devuelve respuesta resumida y recortada.
+   - Modo DuckDuckGo gratuito (cuando `TAVILY_API_KEY == ""`): parsea resultados y devuelve snippets limpios.
+   - Manejo de timeout (`httpx.TimeoutException`): retorna mensaje de error controlado sin excepción no capturada.
+4. Entrégame un reporte breve con los archivos creados/modificados y el resultado de las verificaciones.

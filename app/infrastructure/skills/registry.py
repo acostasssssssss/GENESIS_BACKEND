@@ -13,6 +13,7 @@ from app.infrastructure.skills.memory_skill import (
     SaveMemoryFactSkill,
 )
 from app.infrastructure.skills.system_info_skill import SystemInfoSkill
+from app.infrastructure.skills.web_search_skill import WebSearchSkill
 
 
 class SkillRegistry(SkillRegistryPort):
@@ -63,4 +64,5 @@ def build_default_registry() -> SkillRegistry:
     registry.register(SystemInfoSkill())
     registry.register(SaveMemoryFactSkill())
     registry.register(DeleteMemoryFactSkill())
+    registry.register(WebSearchSkill())
     return registry

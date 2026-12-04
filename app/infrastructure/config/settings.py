@@ -7,6 +7,7 @@ class Settings(BaseSettings):
     APP_NAME: str = "GENESIS"
     APP_VERSION: str = "0.1.0"
     ENVIRONMENT: str = "development"
+    GENESIS_MODE: str = "local"
     DEBUG: bool = True
     CORS_ORIGINS: str = "http://localhost:5173,http://localhost:3000"
     LLM_PROVIDER: str = "groq"
@@ -26,12 +27,19 @@ class Settings(BaseSettings):
     TTS_VOICE: str = "es-CO-SalomeNeural"
     TTS_RATE: str = "+0%"
     TTS_PITCH: str = "+0Hz"
+    TAVILY_API_KEY: str = ""
+    WEB_SEARCH_TIMEOUT_SECONDS: float = 8.0
 
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
         extra="ignore",
     )
+
+    @property
+    def genesis_mode(self) -> str:
+        mode = (self.GENESIS_MODE or "local").strip().lower()
+        return mode if mode in {"local", "cloud"} else "local"
 
     @property
     def cors_origins_list(self) -> list[str]:

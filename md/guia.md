@@ -67,6 +67,26 @@ Cola de audio por frases (pipelined TTS) en useGenesisVoice para que empiece a h
 Prompt para el Lote 8.3 (Backend: Motor Groq / OpenAI-Compatible + Respaldo Automático en Gemini)
 
 Micro-lote 8.3B (Conectar WebSocket a Groq + Verificar IDs exactos en tu cuenta)
+
+Micro-lote 8.4 (Frontend): Subtítulos que aparecen y se ocultan solos
+
+Fase 9 — Capa MCP y Skills Web:
+
+Agregar la bandera GENESIS_MODE=cloud|local en el backend.
+
+Construir el puente MCP (Model Context Protocol) en app/infrastructure/mcp/ para enchufar herramientas externas directo al SkillRegistryPort (empezando por ejemplo con búsqueda web en tiempo real o Google Calendar / Gmail).
+
+Lote 9.1 (Backend: Modo Híbrido + Búsqueda Web Asíncrona)
+
+![alt text](image.png)
+
+
+
+
+
+
+
+
 ------------------------------------------------------------------------------------------
 
 Esta segunda dirección se acerca mucho más a lo que describes: GÉNESIS como una presencia holográfica, no como un software tradicional.

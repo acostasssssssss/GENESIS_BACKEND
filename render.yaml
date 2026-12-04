@@ -10,6 +10,8 @@ services:
         value: "GENESIS"
       - key: ENVIRONMENT
         value: "production"
+      - key: GENESIS_MODE
+        value: "cloud"
       - key: DEBUG
         value: "false"
       - key: LLM_PROVIDER
@@ -34,6 +36,8 @@ services:
         value: "+0%"
       - key: TTS_PITCH
         value: "+0Hz"
+      - key: WEB_SEARCH_TIMEOUT_SECONDS
+        value: "8.0"
       - key: CORS_ORIGINS
         sync: false
       - key: GROQ_API_KEY
@@ -47,4 +51,6 @@ services:
       - key: TELEGRAM_WEBHOOK_SECRET
         sync: false
       - key: TELEGRAM_ALLOWED_CHAT_IDS
+        sync: false
+      - key: TAVILY_API_KEY
         sync: false
