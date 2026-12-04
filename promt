@@ -1,0 +1,96 @@
+# ROL Y CONTEXTO
+Actúa como un Arquitecto de Software Senior Full-Stack y especialista en Sistemas de IA Agéntica con dominio avanzado en Python, FastAPI y arquitecturas limpias y modulares.
+
+Vamos a iniciar la construcción de **GÉNESIS**, un asistente personal inteligente con arquitectura orientada a agentes, memoria persistente, skills modulares y comunicación en tiempo real (preparado para desplegarse en Render y conectarse a un frontend en React y canales externos).
+
+# OBJETIVO DE ESTA TAREA (FASE 0: SCAFFOLDING Y ENTORNO BASE)
+Tu única misión en este paso es construir la **maqueta estructural** (carpetas y archivos vacíos) y preparar el **entorno virtual base** dentro de la siguiente ruta exacta en Windows:
+
+`C:\Users\carlos\Desktop\404-API-PY\GENESIS\GENESIS_BACKEND`
+
+# REGLA ESTRICTA DE EJECUCIÓN (ZERO-LOGIC)
+- **NO escribas código de aplicación, lógica de negocio, endpoints, clases, modelos ni funciones** en los archivos `.py`. Todos los archivos `.py` deben quedar completamente vacíos.
+- **NO instales dependencias adelantadas** (como librerías de base de datos, IA o testing). Iremos instalando cada paquete de forma incremental a medida que implementemos cada módulo.
+- Si la carpeta destino no existe, créala. Si ya existe, trabaja directamente dentro de ella sin sobreescribir archivos previos sin avisar.
+
+# 1. ESTRUCTURA DE DIRECTORIOS Y ARCHIVOS A CREAR
+Genera exactamente el siguiente árbol de carpetas y archivos vacíos dentro de `GENESIS_BACKEND`:
+
+```text
+GENESIS_BACKEND/
+├── alembic/
+│   └── versions/
+├── app/
+│   ├── __init__.py
+│   ├── main.py
+│   ├── core/
+│   │   ├── __init__.py
+│   │   ├── config.py
+│   │   ├── database.py
+│   │   └── prompts.py
+│   ├── models/
+│   │   ├── __init__.py
+│   │   ├── conversation.py
+│   │   └── memory.py
+│   ├── schemas/
+│   │   ├── __init__.py
+│   │   ├── chat.py
+│   │   └── ws_events.py
+│   ├── services/
+│   │   ├── __init__.py
+│   │   ├── gemini_service.py
+│   │   ├── memory_service.py
+│   │   └── orchestrator.py
+│   ├── skills/
+│   │   ├── __init__.py
+│   │   ├── base.py
+│   │   ├── registry.py
+│   │   └── system_info.py
+│   └── routers/
+│       ├── __init__.py
+│       ├── health.py
+│       ├── chat.py
+│       ├── ws.py
+│       └── telegram.py
+├── tests/
+│   └── __init__.py
+├── .env.example
+├── .gitignore
+├── alembic.ini
+├── render.yaml
+└── requirements.txt
+(Nota: crea un archivo .gitkeep vacío dentro de alembic/versions/ para que Git rastree la carpeta).
+
+2. CONFIGURACIÓN DEL ENTORNO E INSTALACIÓN BASE (WINDOWS)
+Verifica la versión de Python disponible en el sistema.
+
+Crea un entorno virtual llamado venv en la raíz del proyecto (python -m venv venv).
+
+Actualiza pip dentro del venv.
+
+Instala únicamente las dependencias núcleo iniciales para el arranque del servidor:
+
+fastapi
+
+uvicorn[standard]
+
+pydantic-settings
+
+python-dotenv
+
+Registra estas dependencias base en requirements.txt (usando versiones limpias o pip freeze filtrado a los paquetes instalados).
+
+Únicamente el archivo .gitignore puede contener configuración inicial: agrega las exclusiones estándar para Python, FastAPI y Windows (venv/, .env, __pycache__/, *.pyc, .pytest_cache/, .vscode/, .DS_Store). Deja .env.example, alembic.ini y render.yaml vacíos por ahora.
+
+3. CRITERIOS DE VERIFICACIÓN Y REPORTE FINAL
+Al finalizar, entrégame un resumen breve y técnico con:
+
+Confirmación de la versión de Python y ubicación del venv.
+
+Lista de paquetes base instalados y verificados.
+
+El árbol de directorios generado para validar que coincide al 100% con la arquitectura solicitada.
+
+Confirmación explícita de que ningún archivo .py contiene código todavía.
+
+
