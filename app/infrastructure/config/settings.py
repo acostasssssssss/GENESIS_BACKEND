@@ -12,6 +12,9 @@ class Settings(BaseSettings):
     GEMINI_API_KEY: str = ""
     GEMINI_MODEL: str = "gemini-4-hydrogen"
     DATABASE_URL: str = ""
+    TELEGRAM_BOT_TOKEN: str = ""
+    TELEGRAM_WEBHOOK_SECRET: str = ""
+    TELEGRAM_ALLOWED_CHAT_IDS: str = ""
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -26,6 +29,19 @@ class Settings(BaseSettings):
             for origin in self.CORS_ORIGINS.split(",")
             if origin.strip()
         ]
+
+    @property
+    def telegram_allowed_chat_ids_set(self) -> set[int]:
+        allowed: set[int] = set()
+        for raw in self.TELEGRAM_ALLOWED_CHAT_IDS.split(","):
+            item = raw.strip()
+            if not item:
+                continue
+            try:
+                allowed.add(int(item))
+            except ValueError:
+                continue
+        return allowed
 
 
 @lru_cache

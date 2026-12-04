@@ -1,70 +1,71 @@
 # ROL Y CONTEXTO
-Actúa como un Arquitecto de Software Senior especialista en Python, FastAPI, Clean Architecture, DDD y sistemas en tiempo real con WebSockets. Seguimos construyendo **GÉNESIS** en:
+Actúa como un Arquitecto de Software Senior especialista en Python, FastAPI, Clean Architecture, DDD y despliegues en la nube (Render). Seguimos construyendo **GÉNESIS** en:
 `C:\Users\carlos\Desktop\404-API-PY\GENESIS\GENESIS_BACKEND`
 
-La Fase 2 (Clean Architecture + DDD + Function Calling con `gemini-4-hydrogen`) ya está probada en vivo. Ahora iniciamos la **Fase 3 — Lote 3.1: Comunicación en Tiempo Real por WebSocket y Eventos de Estado para el HUD**.
+El Lote 3.1 (WebSockets `/ws/chat` con eventos en tiempo real) ya está verificado. Ahora cerraremos la **Fase 3 — Lote 3.2: Canal de Telegram por Webhook y Configuración de Despliegue en Render**.
 
 # REGLA ESTRICTA DE ALCANCE
-- **NO** instales nuevas dependencias (`uvicorn[standard]` y FastAPI ya incluyen soporte de WebSockets).
-- **REGLA DE DEPENDENCIA ESTRICTA:** `app/domain/` y `app/application/` deben permanecer 100% libres de `fastapi`, `sqlalchemy`, `pydantic_settings` y `google`.
+- Instala únicamente `httpx` en el `venv` y regístrala en `requirements.txt` (para llamadas HTTP asíncronas hacia la API de Telegram sin depender de dependencias transitivas).
+- **REGLA DE DEPENDENCIA ESTRICTA:** `app/domain/` y `app/application/` deben permanecer 100% intactos y libres de `fastapi`, `sqlalchemy`, `pydantic_settings`, `google` y `httpx`.
 - Modifica o crea **únicamente** estos archivos:
-  1. `app/domain/entities/events.py` (nuevo)
-  2. `app/domain/ports/llm.py`
-  3. `app/infrastructure/llm/gemini_adapter.py`
-  4. `app/application/use_cases/process_chat.py`
-  5. `app/presentation/api/schemas/ws_events.py`
-  6. `app/presentation/api/routers/ws.py`
-  7. `app/main.py` (solo para registrar `ws.router`)
-  8. `app/infrastructure/config/settings.py` y `.env.example` (solo actualizar el default `GEMINI_MODEL` a `gemini-4-hydrogen`)
-- **NO** toques `telegram.py`, `alembic/`, modelos ORM ni rompas el comportamiento actual de `POST /chat`.
+  1. `requirements.txt`
+  2. `.env.example`
+  3. `app/infrastructure/config/settings.py`
+  4. `app/infrastructure/channels/__init__.py` (nuevo)
+  5. `app/infrastructure/channels/telegram_client.py` (nuevo)
+  6. `app/presentation/api/schemas/telegram.py` (nuevo)
+  7. `app/presentation/api/routers/telegram.py`
+  8. `app/main.py` (solo para registrar `telegram.router`)
+  9. `render.yaml`
+- **NO** toques `alembic/`, modelos ORM, `ws.py` ni `chat.py`.
 
 # TAREAS A IMPLEMENTAR
 
-1. **Eventos de Dominio (`app/domain/entities/events.py`)**:
-   - Define `AgentStatus(str, Enum)` con los estados del HUD: `"idle"`, `"thinking"`, `"running_skill"`, `"speaking"`, `"error"`.
-   - Define el dataclass puro `AgentEvent`:
-     - `event: str` (ej. `"status"`, `"skill_start"`, `"skill_end"`, `"reply"`, `"error"`)
-     - `status: AgentStatus`
-     - `session_id: str | None = None`
-     - `data: dict[str, Any] = field(default_factory=dict)`
-     - `timestamp: str` (UTC ISO 8601 por defecto)
-   - Define el alias `EventCallback = Callable[[AgentEvent], Awaitable[None]]`.
+1. **Variables de Entorno (`.env.example` y `app/infrastructure/config/settings.py`)**:
+   - Agrega estas 3 variables opcionales (con default `""` para no bloquear el arranque local):
+     - `TELEGRAM_BOT_TOKEN: str = ""`
+     - `TELEGRAM_WEBHOOK_SECRET: str = ""`
+     - `TELEGRAM_ALLOWED_CHAT_IDS: str = ""`
+   - Agrega en `Settings` una propiedad `telegram_allowed_chat_ids_set -> set[int]` que parsee `TELEGRAM_ALLOWED_CHAT_IDS` separado por comas ignorando espacios y valores vacíos.
 
-2. **Puerto LLM y Adaptador Gemini (`app/domain/ports/llm.py` y `app/infrastructure/llm/gemini_adapter.py`)**:
-   - Agrega el parámetro opcional `on_event: EventCallback | None = None` a `generate_reply(...)` (con default `None` para mantener compatibilidad total con el REST `POST /chat`).
-   - En `GeminiLLMAdapter.generate_reply(...)`:
-     - Si `on_event` está presente, emite un evento `status="thinking"` antes de cada llamada a Gemini.
-     - Antes de ejecutar cada `function_call`, emite `event="skill_start"`, `status="running_skill"` con `data={"skill": fc.name, "arguments": args}`.
-     - Después de ejecutar la skill, emite `event="skill_end"`, `status="thinking"` con `data={"skill": fc.name}`.
+2. **Cliente Asíncrono de Telegram (`app/infrastructure/channels/telegram_client.py`)**:
+   - Crea una clase `TelegramClient` usando `httpx.AsyncClient` con timeout controlado (ej. 15s) y base URL `https://api.telegram.org/bot{token}`.
+   - Implementa:
+     - `async def send_chat_action(chat_id: int, action: str = "typing") -> None`: envía el indicador de "escribiendo..." sin romper el flujo si falla.
+     - `async def send_message(chat_id: int, text: str) -> None`: divide automáticamente textos largos en fragmentos de máximo 4000 caracteres (límite de Telegram: 4096) y los envía en orden.
+   - Si `TELEGRAM_BOT_TOKEN` está vacío, lanza un `RuntimeError` claro al intentar enviar.
 
-3. **Caso de Uso (`app/application/use_cases/process_chat.py`)**:
-   - Agrega `on_event: EventCallback | None = None` a `ProcessChatUseCase.execute(...)`.
-   - Emite `event="status"`, `status="thinking"` al iniciar el procesamiento (ya con `session.id`).
-   - Propaga `on_event` a `self._llm_provider.generate_reply(...)`.
-   - Al obtener y guardar la respuesta final, emite `event="reply"`, `status="speaking"` con `data={"reply": ..., "model": ..., "tools_used": ...}` y finalmente `event="status"`, `status="idle"`.
+3. **Esquemas y Router de Telegram (`schemas/telegram.py`, `routers/telegram.py` y `main.py`)**:
+   - En `app/presentation/api/schemas/telegram.py`, modela lo mínimo necesario del payload de Telegram (`TelegramChat`, `TelegramMessage`, `TelegramUpdate`) con `ConfigDict(extra="ignore")` para aceptar cualquier actualización sin errores de validación.
+   - En `app/presentation/api/routers/telegram.py`:
+     - Crea `APIRouter(prefix="/telegram", tags=["Telegram"])` con `POST /telegram/webhook`.
+     - **Seguridad del webhook:** Si `settings.TELEGRAM_WEBHOOK_SECRET` está configurado, valida el header `X-Telegram-Bot-Api-Secret-Token` usando `hmac.compare_digest`; si no coincide, responde HTTP `403`.
+     - Si el update no trae mensaje de texto válido (ej. stickers, fotos sin texto o mensajes vacíos), responde HTTP `200` con `{"ok": True, "ignored": True}`.
+     - **Control de acceso:** Si `settings.telegram_allowed_chat_ids_set` no está vacío y `chat_id` no pertenece al conjunto, registra un log de advertencia y responde HTTP `200` con `{"ok": True, "ignored": True}` (no lances 403 aquí para evitar reintentos infinitos de Telegram).
+     - Si `TELEGRAM_BOT_TOKEN` no está configurado, responde HTTP `503`.
+     - Flujo normal:
+       1. Envía `send_chat_action(chat_id, "typing")`.
+       2. Usa `session_id = f"tg-{chat_id}"` y `channel = "telegram"` para mantener conversación persistente por chat en Neon.
+       3. Ejecuta `ProcessChatUseCase` inyectado vía `Depends(get_process_chat_use_case)`.
+       4. Envía `output.reply` al usuario con `TelegramClient.send_message(...)`.
+       5. Si ocurre un error controlado del LLM (`LLMConfigurationError`, `LLMProviderError`), avisa al usuario por Telegram con un mensaje breve de error y devuelve HTTP `200` `{"ok": True}` para evitar bucles de reintento de Telegram.
+   - Registra `telegram.router` en `app/main.py`.
 
-4. **Esquemas y Router WebSocket (`ws_events.py`, `ws.py`, `main.py`)**:
-   - En `app/presentation/api/schemas/ws_events.py`:
-     - `WsClientMessage`: `message: str` (no vacío), `session_id: str | None = None`, `channel: str = "web"`.
-     - `WsServerEvent`: `event: str`, `status: str`, `session_id: str | None = None`, `data: dict[str, Any] = {}`, `timestamp: str`.
-   - En `app/presentation/api/routers/ws.py`:
-     - Implementa `WS /ws/chat` usando `APIRouter(tags=["WebSocket"])`.
-     - Al conectar (`await websocket.accept()`), envía un evento inicial `{"event": "connected", "status": "idle", ...}`.
-     - En el bucle `while True`:
-       - Recibe JSON del cliente; si el JSON o la validación Pydantic fallan, envía un `WsServerEvent` con `event="error"`, `status="error"` y mantiene la conexión viva (no crashea el socket).
-       - **Buena práctica con Neon:** abre una sesión `AsyncSession` nueva por cada mensaje recibido (usando el sessionmaker de `database.py`), instancia el `ProcessChatUseCase` con los repositorios, `GeminiLLMAdapter` y `default_skill_registry`, ejecuta con el callback `on_event` que envía cada `AgentEvent` por `websocket.send_json(...)`, y cierra la sesión de BD al finalizar ese turno.
-       - Si ocurre `LLMConfigurationError`, `LLMProviderError` o cualquier error inesperado, envía `event="error"`, `status="error"` seguido de `status="idle"` sin tumbar la conexión.
-     - Maneja `WebSocketDisconnect` limpiamente con un log informativo.
-   - Registra `ws.router` en `app/main.py`.
-
-5. **Default de modelo**:
-   - Actualiza el default de `GEMINI_MODEL` a `gemini-4-hydrogen` en `app/infrastructure/config/settings.py` y `.env.example`.
+4. **Configuración de Render (`render.yaml`)**:
+   - Define un servicio web Python listo para el plan gratuito de Render (`plan: free`):
+     - `name: genesis-backend`
+     - `runtime: python`
+     - `buildCommand: pip install -r requirements.txt`
+     - `startCommand: alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT`
+     - `healthCheckPath: /health`
+     - `envVars`: configura `PYTHON_VERSION` (`3.12.5`), `APP_NAME` (`GENESIS`), `ENVIRONMENT` (`production`), `DEBUG` (`false`), `GEMINI_MODEL` (`gemini-4-hydrogen`), y declara con `sync: false` los secretos (`CORS_ORIGINS`, `GEMINI_API_KEY`, `DATABASE_URL`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `TELEGRAM_ALLOWED_CHAT_IDS`).
 
 # VERIFICACIÓN OBLIGATORIA
-1. Verifica en el `venv` que `app.main:app` importa sin errores y que la ruta `/ws/chat` aparece registrada en `app.routes`.
-2. Ejecuta el chequeo AST confirmando **0 imports prohibidos** (`fastapi`, `sqlalchemy`, `pydantic_settings`, `google`) en `app/domain/` y `app/application/`.
-3. Ejecuta una prueba automatizada usando `starlette.testclient.TestClient` sobre `/ws/chat` (mockeando `ProcessChatUseCase` o `GeminiLLMAdapter`) que verifique:
-   - Al conectar recibe `event == "connected"` y `status == "idle"`.
-   - Al enviar un mensaje inválido recibe `event == "error"` sin cerrar la conexión.
-   - Al enviar un mensaje válido recibe la secuencia de eventos en orden (`thinking` → `skill_start`/`skill_end` si aplica → `reply` → `idle`).
-4. Entrégame un reporte breve con los archivos modificados/creados y el resultado exacto de las pruebas.
+1. Verifica en el `venv` que `app.main:app` importa sin errores y que `POST /telegram/webhook` aparece en OpenAPI.
+2. Ejecuta el chequeo AST confirmando **0 imports prohibidos** (`fastapi`, `sqlalchemy`, `pydantic_settings`, `google`, `httpx`) en `app/domain/` y `app/application/`.
+3. Ejecuta pruebas con `TestClient` sobre `POST /telegram/webhook` (mockeando `TelegramClient` y `ProcessChatUseCase`) validando:
+   - Header secreto inválido → HTTP `403`.
+   - Chat ID no autorizado (cuando hay allowlist) → HTTP `200` con `ignored: True` sin invocar al LLM.
+   - Mensaje de texto válido de chat autorizado → invoca `ProcessChatUseCase` con `session_id="tg-<chat_id>"` y `channel="telegram"`, envía respuesta por `TelegramClient` y retorna HTTP `200`.
+4. Valida que `render.yaml` es sintácticamente correcto.
+5. Entrégame un reporte breve con la versión de `httpx`, archivos creados/modificados y el resultado de las verificaciones.
