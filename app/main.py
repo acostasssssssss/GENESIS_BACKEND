@@ -5,6 +5,8 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.infrastructure.config.settings import settings
+from app.infrastructure.mcp import mcp_bridge
+from app.infrastructure.skills import default_skill_registry
 from app.presentation.api.routers import chat, health, memory, telegram, voice, ws
 
 logging.basicConfig(
@@ -17,12 +19,17 @@ logger = logging.getLogger(settings.APP_NAME)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info(
-        "Iniciando %s v%s (%s)",
+        "Iniciando %s v%s (%s | mode=%s)",
         settings.APP_NAME,
         settings.APP_VERSION,
         settings.ENVIRONMENT,
+        settings.genesis_mode,
     )
+    mcp_skills = await mcp_bridge.startup(default_skill_registry)
+    if mcp_skills:
+        logger.info("Skills MCP activas: %s", ", ".join(mcp_skills))
     yield
+    await mcp_bridge.shutdown()
     logger.info("Apagando %s...", settings.APP_NAME)
 
 

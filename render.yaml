@@ -38,6 +38,14 @@ services:
         value: "+0Hz"
       - key: WEB_SEARCH_TIMEOUT_SECONDS
         value: "8.0"
+      - key: MCP_ENABLED
+        value: "false"
+      - key: MCP_CONFIG_PATH
+        value: "mcp_servers.json"
+      - key: MCP_TIMEOUT_SECONDS
+        value: "15.0"
+      - key: MCP_MAX_RESULT_CHARS
+        value: "1800"
       - key: CORS_ORIGINS
         sync: false
       - key: GROQ_API_KEY
