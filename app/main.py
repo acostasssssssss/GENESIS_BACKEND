@@ -4,8 +4,8 @@ import logging
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.core.config import settings
-from app.routers import chat, health
+from app.infrastructure.config.settings import settings
+from app.presentation.api.routers import chat, health
 
 logging.basicConfig(
     level=logging.DEBUG if settings.DEBUG else logging.INFO,

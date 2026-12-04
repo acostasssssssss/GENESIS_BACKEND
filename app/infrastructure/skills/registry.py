@@ -1,0 +1,62 @@
+from typing import Any
+
+from google.genai import types
+
+from app.domain.ports.skills import (
+    BaseSkillPort,
+    SkillContext,
+    SkillDefinition,
+    SkillRegistryPort,
+)
+from app.infrastructure.skills.memory_skill import SaveMemoryFactSkill
+from app.infrastructure.skills.system_info_skill import SystemInfoSkill
+
+
+class SkillRegistry(SkillRegistryPort):
+    def __init__(self) -> None:
+        self._skills: dict[str, BaseSkillPort] = {}
+
+    def register(self, skill: BaseSkillPort) -> None:
+        if skill.name in self._skills:
+            raise ValueError(f"La skill '{skill.name}' ya está registrada.")
+        self._skills[skill.name] = skill
+
+    def get(self, name: str) -> BaseSkillPort | None:
+        return self._skills.get(name)
+
+    def list_names(self) -> list[str]:
+        return list(self._skills.keys())
+
+    def list_definitions(self) -> list[SkillDefinition]:
+        return [skill.get_definition() for skill in self._skills.values()]
+
+    def get_gemini_tools(self) -> list[types.Tool]:
+        if not self._skills:
+            return []
+        declarations = [
+            types.FunctionDeclaration(
+                name=defn.name,
+                description=defn.description,
+                parameters_json_schema=defn.parameters_schema,
+            )
+            for defn in self.list_definitions()
+        ]
+        return [types.Tool(function_declarations=declarations)]
+
+    async def execute(
+        self,
+        name: str,
+        context: SkillContext,
+        arguments: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        skill = self.get(name)
+        if skill is None:
+            return {"error": f"Skill '{name}' no encontrada"}
+        return await skill.execute(context, **(arguments or {}))
+
+
+def build_default_registry() -> SkillRegistry:
+    registry = SkillRegistry()
+    registry.register(SystemInfoSkill())
+    registry.register(SaveMemoryFactSkill())
+    return registry

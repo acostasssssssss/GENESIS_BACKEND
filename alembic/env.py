@@ -6,9 +6,12 @@ from sqlalchemy import pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from app.core.config import settings
-from app.core.database import build_async_database_url
-from app.models import Base
+from app.infrastructure.config.settings import settings
+from app.infrastructure.persistence.sqlalchemy.database import (
+    Base,
+    build_async_database_url,
+)
+from app.infrastructure.persistence.sqlalchemy import models as _models  # noqa: F401
 
 config = context.config
 

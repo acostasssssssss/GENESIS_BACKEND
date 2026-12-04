@@ -1,67 +1,73 @@
 # ROL Y CONTEXTO
-Actúa como un Ingeniero Backend Senior en Python, FastAPI y Sistemas Agénticos. Seguimos construyendo **GÉNESIS** en:
+Actúa como un Arquitecto de Software Senior especialista en Python, FastAPI, Clean Architecture, DDD e Integración de Agentes con `google-genai`. Seguimos construyendo **GÉNESIS** en:
 `C:\Users\carlos\Desktop\404-API-PY\GENESIS\GENESIS_BACKEND`
 
-La Fase 1 (Configuración, Gemini, Neon Async, Alembic y Chat Persistente) ya está completada y verificada. Ahora iniciamos la **Fase 2 — Lote 2.1: Arquitectura Modular de Skills y Primeras 2 Habilidades**.
+La refactorización a Clean Architecture + DDD (Lote 2.2A) ya está completa y verificada con 0 imports prohibidos en `domain/` y `application/`. Ahora ejecutaremos el **Lote 2.2B: Integración del Ciclo de Function Calling con Skills**.
 
 # REGLA ESTRICTA DE ALCANCE
-- **NO** instales nuevas dependencias en este lote.
-- Modifica o crea **únicamente** estos 6 archivos:
-  1. `app/services/memory_service.py` (solo para agregar el método `upsert_fact`)
-  2. `app/skills/base.py`
-  3. `app/skills/system_info.py`
-  4. `app/skills/memory_skill.py` (archivo nuevo)
-  5. `app/skills/registry.py`
-  6. `app/skills/__init__.py`
-- **NO** toques todavía `gemini_service.py`, `orchestrator.py` ni `chat.py` (la integración con Function Calling irá en el Lote 2.2).
+- **NO** instales nuevas dependencias.
+- **REGLA DE DEPENDENCIA ESTRICTA:** `app/domain/` y `app/application/` deben seguir 100% libres de `fastapi`, `sqlalchemy`, `pydantic_settings` y `google`.
+- Modifica **únicamente** estos archivos:
+  1. `app/domain/ports/llm.py`
+  2. `app/domain/ports/skills.py` (solo si hace falta exponer `list_definitions()` en `SkillRegistryPort`)
+  3. `app/infrastructure/skills/registry.py` (solo si hace falta implementar `list_definitions()`)
+  4. `app/infrastructure/llm/gemini_adapter.py`
+  5. `app/application/dto/chat_dto.py`
+  6. `app/application/use_cases/process_chat.py`
+  7. `app/presentation/api/dependencies.py`
+  8. `app/presentation/api/schemas/chat.py`
+  9. `app/presentation/api/routers/chat.py`
+- **NO** toques `alembic/`, modelos ORM ni agregues WebSockets/Telegram todavía (eso irá en Fase 3).
 
 # TAREAS A IMPLEMENTAR
 
-1. **`app/services/memory_service.py`**:
-   - Agrega el método asíncrono `upsert_fact(category: str, key: str, content: str, importance: int = 3) -> MemoryFact`:
-     - Normaliza `category` y `key` (strip y lowercase) y limita `importance` al rango `1..5`.
-     - Si ya existe un `MemoryFact` activo con esa misma combinación `(category, key)`, actualiza `content`, `importance` y `updated_at`.
-     - Si no existe, crea uno nuevo con `is_active=True`.
-     - Hace `commit` y `refresh` devolviendo el registro guardado.
+1. **Puertos de Dominio (`app/domain/ports/llm.py` y `skills.py`)**:
+   - En `app/domain/ports/llm.py`, define:
+     - `ToolExecutionTrace` (dataclass puro): `name: str`, `arguments: dict[str, Any]`, `result: dict[str, Any]`.
+     - `LLMReply` (dataclass puro): `text: str`, `model: str`, `tools_used: list[ToolExecutionTrace] = field(default_factory=list)`.
+     - Alias `ToolExecutor = Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]]`.
+     - Actualiza `LLMProviderPort.generate_reply(...)` para aceptar:
+       - `messages: list[MessageEntity]` (o la estructura pura ya usada en el puerto)
+       - `memory_context: str | None = None`
+       - `tools: list[SkillDefinition] | None = None`
+       - `tool_executor: ToolExecutor | None = None`
+       - `max_tool_rounds: int = 5`
+       - Retorno: `LLMReply`.
+   - En `SkillRegistryPort` (`app/domain/ports/skills.py`) y `SkillRegistry` (`app/infrastructure/skills/registry.py`), asegúrate de que exista `list_definitions() -> list[SkillDefinition]` devolviendo las definiciones puras de todas las skills registradas.
 
-2. **`app/skills/base.py`**:
-   - Define un dataclass `SkillContext` con: `db: AsyncSession`, `session_id: str`, `channel: str = "api"`.
-   - Define una clase abstracta `BaseSkill(ABC)` con:
-     - Atributos/propiedades requeridos: `name: str`, `description: str`, `parameters_schema: dict[str, Any]` (JSON Schema estándar con `type: "object"`, `properties` y `required`).
-     - Método `to_gemini_declaration() -> types.FunctionDeclaration` (usando `google.genai.types`) que construya la declaración compatible con `google-genai` a partir de `name`, `description` y `parameters_schema`.
-     - Método abstracto `async def execute(self, context: SkillContext, **kwargs: Any) -> dict[str, Any]`.
+2. **Adaptador de Gemini (`app/infrastructure/llm/gemini_adapter.py`)**:
+   - Convierte `tools: list[SkillDefinition]` a `[types.Tool(function_declarations=[types.FunctionDeclaration(name=..., description=..., parameters_json_schema=...)])]` dentro del adaptador (nunca en dominio).
+   - Implementa el bucle agéntico de Function Calling (hasta `max_tool_rounds`):
+     1. Llama a `await client.aio.models.generate_content(model=..., contents=contents, config=config)`.
+     2. Revisa `response.function_calls`. Si no hay llamadas (o no se pasó `tool_executor`), devuelve `LLMReply(text=response.text or "", model=self._model, tools_used=traces)`.
+     3. Si hay `function_calls`:
+        - Agrega el contenido del modelo (`response.candidates[0].content`) a `contents` para preservar el turno completo y metadatos del SDK.
+        - **Importante (seguridad con `AsyncSession`):** Ejecuta cada `function_call` de forma secuencial (`await tool_executor(fc.name, dict(fc.args or {}))`) para evitar contención en la misma sesión de `asyncpg`.
+        - Registra cada ejecución en `traces` (`ToolExecutionTrace`).
+        - Construye `types.Part.from_function_response(name=fc.name, response={"result": result})` por cada llamada y agrega `types.Content(role="user", parts=response_parts)` a `contents`.
+        - Continúa a la siguiente ronda.
+     4. Si se alcanza `max_tool_rounds` sin respuesta final de texto, devuelve un mensaje controlado indicando que se alcanzó el límite de herramientas junto con `tools_used`.
+   - Mantén el manejo limpio de `LLMConfigurationError` y `LLMProviderError`.
 
-3. **`app/skills/system_info.py`**:
-   - Implementa `SystemInfoSkill(BaseSkill)`:
-     - `name = "get_system_info"`
-     - `description`: explica a Gemini que esta herramienta devuelve la fecha y hora actual (en zona horaria Colombia UTC-5 y en UTC) y el estado/versión del núcleo GÉNESIS.
-     - `parameters_schema`: sin parámetros obligatorios (`{"type": "object", "properties": {}, "required": []}`).
-     - `execute`: devuelve un dict con `service`, `version`, `environment`, `utc_time`, `local_time_colombia` (usando `timezone(timedelta(hours=-5))`) y `status: "online"`.
+3. **Caso de Uso (`app/application/dto/chat_dto.py` y `app/application/use_cases/process_chat.py`)**:
+   - Agrega `tools_used: list[str] = field(default_factory=list)` a `ProcessChatOutput`.
+   - Inyecta `skill_registry: SkillRegistryPort` en `ProcessChatUseCase`.
+   - Dentro de `execute(...)`:
+     - Construye `skill_context = SkillContext(session_id=session.id, channel=..., memory_repository=self._memory_repository)`.
+     - Define el callback `async def execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]` que delega a `await self._skill_registry.execute(name, skill_context, arguments)`.
+     - Pasa `tools=self._skill_registry.list_definitions()` y `tool_executor=execute_tool` a `self._llm_provider.generate_reply(...)`.
+     - Guarda la respuesta final de Génesis en el repositorio y devuelve `ProcessChatOutput` incluyendo los nombres de las skills ejecutadas en `tools_used`.
 
-4. **`app/skills/memory_skill.py`**:
-   - Implementa `SaveMemoryFactSkill(BaseSkill)`:
-     - `name = "save_memory_fact"`
-     - `description`: explica a Gemini que debe usar esta herramienta cuando el usuario pida recordar un dato importante, preferencia, regla o información clave sobre sus proyectos para sesiones futuras.
-     - `parameters_schema`:
-       - `category` (string, enum `["profile", "project", "preference", "rule", "general"]`)
-       - `key` (string, identificador corto tipo slug, ej. `"proyecto_principal"`)
-       - `content` (string, el hecho concreto a recordar)
-       - `importance` (integer, 1 a 5, opcional)
-       - `required`: `["category", "key", "content"]`
-     - `execute`: usa `MemoryService(context.db).upsert_fact(...)` y devuelve un dict confirmando `saved: True`, `id`, `category`, `key` y `content`.
-
-5. **`app/skills/registry.py` y `app/skills/__init__.py`**:
-   - Crea `SkillRegistry` con métodos:
-     - `register(skill: BaseSkill)` (evita duplicados de nombre).
-     - `get(name: str) -> BaseSkill | None`
-     - `list_names() -> list[str]`
-     - `get_gemini_tools() -> list[types.Tool]` (devuelve `[types.Tool(function_declarations=[...])]` si hay skills registradas, o `[]`).
-     - `async def execute(name: str, context: SkillContext, arguments: dict[str, Any]) -> dict[str, Any]` (si no existe la skill, devuelve `{"error": f"Skill '{name}' no encontrada"}` sin crashear).
-   - Crea una función `build_default_registry() -> SkillRegistry` que registre `SystemInfoSkill` y `SaveMemoryFactSkill`, y expón `default_skill_registry` desde `app/skills/__init__.py`.
+4. **Capa de Presentación (`dependencies.py`, `schemas/chat.py`, `routers/chat.py`)**:
+   - Inyecta `default_skill_registry` en `get_process_chat_use_case` dentro de `dependencies.py`.
+   - Agrega `tools_used: list[str] = []` en `ChatResponse` y pásalo desde `ProcessChatOutput` en `routers/chat.py`.
 
 # VERIFICACIÓN OBLIGATORIA
-1. Verifica en el `venv` que `app.main:app` y `app.skills` importan sin errores.
-2. Verifica que `default_skill_registry.list_names()` devuelve `['get_system_info', 'save_memory_fact']`.
-3. Verifica que `default_skill_registry.get_gemini_tools()` construye correctamente los objetos `types.Tool` / `types.FunctionDeclaration` de `google-genai` sin errores de validación.
-4. Ejecuta una prueba directa de `SystemInfoSkill().execute(...)` (con un `SkillContext` simulado) para confirmar que devuelve la hora de Colombia y el estado del núcleo.
-5. Entrégame un reporte breve con los archivos modificados/creados y el resultado exacto de las verificaciones.
+1. Verifica en el `venv` que `app.main:app` importa sin errores y que OpenAPI refleja `tools_used` en el esquema de `ChatResponse`.
+2. Ejecuta nuevamente el chequeo AST confirmando **0 imports prohibidos** (`fastapi`, `sqlalchemy`, `pydantic_settings`, `google`) en `app/domain/` y `app/application/`.
+3. Ejecuta una prueba unitaria/simulada en Python (mockeando `client.aio.models.generate_content`) que simule:
+   - Ronda 1: Gemini devuelve una `function_call` a `get_system_info`.
+   - El adaptador invoca `tool_executor`, agrega el `FunctionResponse` y entra a la Ronda 2.
+   - Ronda 2: Gemini devuelve el texto final.
+   - Valida que `LLMReply.tools_used` contiene `get_system_info` y el texto final es el esperado.
+4. Entrégame un reporte breve con los archivos modificados y el resultado de todas las verificaciones.
