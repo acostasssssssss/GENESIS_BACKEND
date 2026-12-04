@@ -1,96 +1,54 @@
 # ROL Y CONTEXTO
-Actúa como un Arquitecto de Software Senior Full-Stack y especialista en Sistemas de IA Agéntica con dominio avanzado en Python, FastAPI y arquitecturas limpias y modulares.
-
-Vamos a iniciar la construcción de **GÉNESIS**, un asistente personal inteligente con arquitectura orientada a agentes, memoria persistente, skills modulares y comunicación en tiempo real (preparado para desplegarse en Render y conectarse a un frontend en React y canales externos).
-
-# OBJETIVO DE ESTA TAREA (FASE 0: SCAFFOLDING Y ENTORNO BASE)
-Tu única misión en este paso es construir la **maqueta estructural** (carpetas y archivos vacíos) y preparar el **entorno virtual base** dentro de la siguiente ruta exacta en Windows:
-
+Actúa como un Ingeniero Backend Senior en Python y FastAPI. Estamos construyendo **GÉNESIS** en:
 `C:\Users\carlos\Desktop\404-API-PY\GENESIS\GENESIS_BACKEND`
 
-# REGLA ESTRICTA DE EJECUCIÓN (ZERO-LOGIC)
-- **NO escribas código de aplicación, lógica de negocio, endpoints, clases, modelos ni funciones** en los archivos `.py`. Todos los archivos `.py` deben quedar completamente vacíos.
-- **NO instales dependencias adelantadas** (como librerías de base de datos, IA o testing). Iremos instalando cada paquete de forma incremental a medida que implementemos cada módulo.
-- Si la carpeta destino no existe, créala. Si ya existe, trabaja directamente dentro de ella sin sobreescribir archivos previos sin avisar.
+La Fase 0 (scaffolding y `venv`) ya está completada. Ahora ejecutaremos el **Lote 1.1: Configuración base, Arranque y Health Check**.
 
-# 1. ESTRUCTURA DE DIRECTORIOS Y ARCHIVOS A CREAR
-Genera exactamente el siguiente árbol de carpetas y archivos vacíos dentro de `GENESIS_BACKEND`:
+# REGLA ESTRICTA DE ALCANCE
+- Modifica **únicamente** estos 4 archivos:
+  1. `.env.example`
+  2. `app/core/config.py`
+  3. `app/routers/health.py`
+  4. `app/main.py`
+- **NO** toques otros archivos `.py` ni instales nuevas dependencias en este lote.
+- **NO** crees todavía lógica de Gemini ni de base de datos.
 
-```text
-GENESIS_BACKEND/
-├── alembic/
-│   └── versions/
-├── app/
-│   ├── __init__.py
-│   ├── main.py
-│   ├── core/
-│   │   ├── __init__.py
-│   │   ├── config.py
-│   │   ├── database.py
-│   │   └── prompts.py
-│   ├── models/
-│   │   ├── __init__.py
-│   │   ├── conversation.py
-│   │   └── memory.py
-│   ├── schemas/
-│   │   ├── __init__.py
-│   │   ├── chat.py
-│   │   └── ws_events.py
-│   ├── services/
-│   │   ├── __init__.py
-│   │   ├── gemini_service.py
-│   │   ├── memory_service.py
-│   │   └── orchestrator.py
-│   ├── skills/
-│   │   ├── __init__.py
-│   │   ├── base.py
-│   │   ├── registry.py
-│   │   └── system_info.py
-│   └── routers/
-│       ├── __init__.py
-│       ├── health.py
-│       ├── chat.py
-│       ├── ws.py
-│       └── telegram.py
-├── tests/
-│   └── __init__.py
-├── .env.example
-├── .gitignore
-├── alembic.ini
-├── render.yaml
-└── requirements.txt
-(Nota: crea un archivo .gitkeep vacío dentro de alembic/versions/ para que Git rastree la carpeta).
+# TAREAS A IMPLEMENTAR
 
-2. CONFIGURACIÓN DEL ENTORNO E INSTALACIÓN BASE (WINDOWS)
-Verifica la versión de Python disponible en el sistema.
+1. **`.env.example`**:
+   Define las variables de entorno base con valores de ejemplo seguros:
+   - `APP_NAME=GENESIS`
+   - `APP_VERSION=0.1.0`
+   - `ENVIRONMENT=development`
+   - `DEBUG=true`
+   - `CORS_ORIGINS=http://localhost:5173,http://localhost:3000`
+   - `GEMINI_API_KEY=` (vacío por ahora)
+   - `GEMINI_MODEL=gemini-2.5-flash`
+   - `DATABASE_URL=` (vacío por ahora)
 
-Crea un entorno virtual llamado venv en la raíz del proyecto (python -m venv venv).
+2. **`app/core/config.py`**:
+   - Usa `pydantic_settings.BaseSettings` y `SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")`.
+   - Declara los campos tipados que correspondan a `.env.example` (con defaults sensatos para que la app pueda arrancar aunque aún no exista `.env` ni estén llenas `GEMINI_API_KEY` o `DATABASE_URL`).
+   - Agrega una propiedad `cors_origins_list -> list[str]` que parsee `CORS_ORIGINS` separado por comas y limpie espacios.
+   - Expón `get_settings()` con `@lru_cache` y una instancia `settings = get_settings()`.
 
-Actualiza pip dentro del venv.
+3. **`app/routers/health.py`**:
+   - Crea un `APIRouter(tags=["Health"])`.
+   - Implementa `GET /health` (este endpoint también servirá para mantener activo el servicio en Render) que devuelva un JSON limpio con:
+     - `status`: `"online"`
+     - `service`: `settings.APP_NAME`
+     - `version`: `settings.APP_VERSION`
+     - `environment`: `settings.ENVIRONMENT`
+     - `timestamp`: fecha/hora actual en UTC formato ISO 8601 (`datetime.now(timezone.utc).isoformat()`).
 
-Instala únicamente las dependencias núcleo iniciales para el arranque del servidor:
+4. **`app/main.py`**:
+   - Configura un `lifespan` asíncrono básico (con logs simples de arranque y apagado usando el módulo estándar `logging`).
+   - Instancia `FastAPI` usando `title`, `version` y `lifespan`.
+   - Agrega `CORSMiddleware` usando `settings.cors_origins_list`.
+   - Incluye `health.router`.
+   - Agrega un endpoint raíz `GET /` simple que devuelva `{"message": "GENESIS Core online", "docs": "/docs"}`.
 
-fastapi
-
-uvicorn[standard]
-
-pydantic-settings
-
-python-dotenv
-
-Registra estas dependencias base en requirements.txt (usando versiones limpias o pip freeze filtrado a los paquetes instalados).
-
-Únicamente el archivo .gitignore puede contener configuración inicial: agrega las exclusiones estándar para Python, FastAPI y Windows (venv/, .env, __pycache__/, *.pyc, .pytest_cache/, .vscode/, .DS_Store). Deja .env.example, alembic.ini y render.yaml vacíos por ahora.
-
-3. CRITERIOS DE VERIFICACIÓN Y REPORTE FINAL
-Al finalizar, entrégame un resumen breve y técnico con:
-
-Confirmación de la versión de Python y ubicación del venv.
-
-Lista de paquetes base instalados y verificados.
-
-El árbol de directorios generado para validar que coincide al 100% con la arquitectura solicitada.
-
-Confirmación explícita de que ningún archivo .py contiene código todavía.
-
-
+# VERIFICACIÓN OBLIGATORIA
+1. Activa el `venv` y valida que `app.main:app` importa sin errores.
+2. Haz una prueba rápida (levantando brevemente uvicorn o usando el cliente/import directo en Python) para confirmar que `GET /health` responde HTTP 200 con el JSON esperado.
+3. Entrégame un reporte breve con los archivos modificados y el resultado exacto de la prueba de `/health`.
