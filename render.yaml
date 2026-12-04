@@ -12,6 +12,16 @@ services:
         value: "production"
       - key: DEBUG
         value: "false"
+      - key: LLM_PROVIDER
+        value: "groq"
+      - key: GROQ_BASE_URL
+        value: "https://api.groq.com/openai/v1"
+      - key: GROQ_MODEL
+        value: "llama-3.3-70b-versatile"
+      - key: GROQ_FALLBACK_MODELS
+        value: "llama-3.1-8b-instant"
+      - key: GROQ_TIMEOUT_SECONDS
+        value: "18.0"
       - key: GEMINI_MODEL
         value: "gemini-4-hydrogen"
       - key: GEMINI_FALLBACK_MODELS
@@ -25,6 +35,8 @@ services:
       - key: TTS_PITCH
         value: "+0Hz"
       - key: CORS_ORIGINS
+        sync: false
+      - key: GROQ_API_KEY
         sync: false
       - key: GEMINI_API_KEY
         sync: false

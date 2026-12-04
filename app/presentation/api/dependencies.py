@@ -5,6 +5,7 @@ from app.application.use_cases.get_session_history import GetSessionHistoryUseCa
 from app.application.use_cases.manage_memory import ManageMemoryUseCase
 from app.application.use_cases.process_chat import ProcessChatUseCase
 from app.application.use_cases.synthesize_speech import SynthesizeSpeechUseCase
+from app.domain.exceptions import LLMConfigurationError
 from app.domain.ports.llm import LLMProviderPort
 from app.domain.ports.repositories import (
     ConversationRepositoryPort,
@@ -13,7 +14,11 @@ from app.domain.ports.repositories import (
 from app.domain.ports.skills import SkillRegistryPort
 from app.domain.ports.tts import TTSProviderPort
 from app.infrastructure.config.settings import settings
+from app.infrastructure.llm.fallback_adapter import FallbackLLMProvider
 from app.infrastructure.llm.gemini_adapter import GeminiLLMAdapter
+from app.infrastructure.llm.openai_compatible_adapter import (
+    OpenAICompatibleLLMAdapter,
+)
 from app.infrastructure.persistence.sqlalchemy.database import get_db
 from app.infrastructure.persistence.sqlalchemy.repositories import (
     SQLAlchemyConversationRepository,
@@ -35,7 +40,21 @@ def get_memory_repository(
     return SQLAlchemyMemoryRepository(db)
 
 
-def get_llm_provider() -> LLMProviderPort:
+def _build_groq_provider() -> OpenAICompatibleLLMAdapter:
+    chain = settings.groq_model_chain
+    primary = chain[0] if chain else settings.GROQ_MODEL
+    fallbacks = chain[1:] if len(chain) > 1 else []
+    return OpenAICompatibleLLMAdapter(
+        api_key=settings.GROQ_API_KEY,
+        base_url=settings.GROQ_BASE_URL,
+        model=primary,
+        fallback_models=fallbacks,
+        timeout_seconds=settings.GROQ_TIMEOUT_SECONDS,
+        provider_name="groq",
+    )
+
+
+def _build_gemini_provider() -> GeminiLLMAdapter:
     chain = settings.gemini_model_chain
     primary = chain[0] if chain else settings.GEMINI_MODEL
     fallbacks = chain[1:] if len(chain) > 1 else []
@@ -45,6 +64,33 @@ def get_llm_provider() -> LLMProviderPort:
         fallback_models=fallbacks,
         timeout_seconds=settings.GEMINI_TIMEOUT_SECONDS,
     )
+
+
+def get_llm_provider() -> LLMProviderPort:
+    has_groq = bool(settings.GROQ_API_KEY and settings.GROQ_API_KEY.strip())
+    has_gemini = bool(settings.GEMINI_API_KEY and settings.GEMINI_API_KEY.strip())
+
+    preferred = settings.LLM_PROVIDER.strip().lower()
+    providers: list[LLMProviderPort] = []
+
+    if preferred == "gemini":
+        if has_gemini:
+            providers.append(_build_gemini_provider())
+        if has_groq:
+            providers.append(_build_groq_provider())
+    else:
+        if has_groq:
+            providers.append(_build_groq_provider())
+        if has_gemini:
+            providers.append(_build_gemini_provider())
+
+    if not providers:
+        raise LLMConfigurationError(
+            "No hay ningún proveedor de IA configurado (define GROQ_API_KEY o GEMINI_API_KEY)."
+        )
+    if len(providers) == 1:
+        return providers[0]
+    return FallbackLLMProvider(providers)
 
 
 def get_skill_registry() -> SkillRegistryPort:

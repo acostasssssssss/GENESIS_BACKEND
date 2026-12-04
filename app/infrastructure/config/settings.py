@@ -9,6 +9,12 @@ class Settings(BaseSettings):
     ENVIRONMENT: str = "development"
     DEBUG: bool = True
     CORS_ORIGINS: str = "http://localhost:5173,http://localhost:3000"
+    LLM_PROVIDER: str = "groq"
+    GROQ_API_KEY: str = ""
+    GROQ_BASE_URL: str = "https://api.groq.com/openai/v1"
+    GROQ_MODEL: str = "llama-3.3-70b-versatile"
+    GROQ_FALLBACK_MODELS: str = "llama-3.1-8b-instant"
+    GROQ_TIMEOUT_SECONDS: float = 18.0
     GEMINI_API_KEY: str = ""
     GEMINI_MODEL: str = "gemini-4-hydrogen"
     GEMINI_FALLBACK_MODELS: str = "gemini-4-neon,gemini-4-carbon"
@@ -38,6 +44,18 @@ class Settings(BaseSettings):
     @property
     def gemini_model_chain(self) -> list[str]:
         raw_items = [self.GEMINI_MODEL, *self.GEMINI_FALLBACK_MODELS.split(",")]
+        chain: list[str] = []
+        seen: set[str] = set()
+        for item in raw_items:
+            cleaned = item.strip()
+            if cleaned and cleaned not in seen:
+                seen.add(cleaned)
+                chain.append(cleaned)
+        return chain
+
+    @property
+    def groq_model_chain(self) -> list[str]:
+        raw_items = [self.GROQ_MODEL, *self.GROQ_FALLBACK_MODELS.split(",")]
         chain: list[str] = []
         seen: set[str] = set()
         for item in raw_items:

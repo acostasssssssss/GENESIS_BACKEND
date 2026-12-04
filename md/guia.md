@@ -63,6 +63,8 @@ Nueva personalidad conversacional humana en el system prompt: tono cercano, flui
 Lote 7.2 (siguiente paso — Frontend):
 
 Cola de audio por frases (pipelined TTS) en useGenesisVoice para que empiece a hablar mucho antes.
+
+Prompt para el Lote 8.3 (Backend: Motor Groq / OpenAI-Compatible + Respaldo Automático en Gemini)
 ------------------------------------------------------------------------------------------
 
 Esta segunda dirección se acerca mucho más a lo que describes: GÉNESIS como una presencia holográfica, no como un software tradicional.

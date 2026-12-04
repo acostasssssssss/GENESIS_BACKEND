@@ -1,79 +1,33 @@
 # ROL Y CONTEXTO
-Actúa como un Arquitecto Frontend Senior especialista en React 19, TypeScript, Clean Architecture, Axios, Tailwind CSS v4 y Framer Motion.
+Actúa como un Arquitecto Backend Senior especialista en Python, FastAPI y Clean Architecture en:
+`C:\Users\carlos\Desktop\404-API-PY\GENESIS\GENESIS_BACKEND`
 
-Seguimos construyendo el frontend HUD de **GÉNESIS** en:
-`C:\Users\carlos\Desktop\404-API-PY\GENESIS\GENESIS_FRONTEND`
-
-El backend (`GENESIS_BACKEND`) ya expone `GET /memory`, `POST /memory` y `DELETE /memory/{fact_id}`, además de las skills `save_memory_fact` y `delete_memory_fact`. Ahora ejecutaremos la **Fase 8 — Lote 8.2: Panel Holográfico de Memoria Personal (`MemoryDrawer`) y Sincronización en Vivo**.
+Ejecutaremos el **Lote 8.3B: Conexión de WebSocket (`/ws/chat`) y Telegram a `get_llm_provider()` + Verificación de Modelos Reales en Groq**.
 
 # REGLA ESTRICTA DE ALCANCE
 - **NO** instales nuevas dependencias.
-- **REGLA DE DEPENDENCIA ESTRICTA:** `src/domain/` debe permanecer 100% TypeScript puro (sin `react`, `axios`, `window` ni `import.meta.env`).
-- **VERIFICACIÓN PREVIA DE CONTRATO:** Antes de escribir el cliente HTTP, inspecciona `C:\Users\carlos\Desktop\404-API-PY\GENESIS\GENESIS_BACKEND\app\presentation\api\schemas\memory.py` para alinear exactamente los nombres de campos del JSON (`id`, `category`, `key`, `content`/`value`, fechas) con el backend.
-- Crea o modifica **únicamente** estos archivos:
-  1. `src/domain/entities/memory.ts` (nuevo)
-  2. `src/infrastructure/http/genesisApiClient.ts`
-  3. `src/application/hooks/useGenesisMemory.ts` (nuevo)
-  4. `src/presentation/components/hud/MemoryDrawer.tsx` (nuevo)
-  5. `src/presentation/components/hud/StatusHeader.tsx`
-  6. `src/presentation/pages/GenesisHudPage.tsx`
-- **NO** toques `HoloCore.tsx`, `TelemetryPanel.tsx`, `NeuralPanel.tsx`, `CommandConsole.tsx`, `useGenesisVoice.ts` ni `src/index.css`.
+- **NO** toques `app/domain/`, `app/application/`, `alembic/`, `voice.py` ni `memory.py`.
+- Modifica **únicamente** los archivos estrictamente necesarios:
+  1. `app/presentation/api/routers/ws.py`
+  2. `app/presentation/api/routers/telegram.py` (solo si todavía instancia `GeminiLLMAdapter` directamente en lugar de usar `get_llm_provider()`)
+  3. `app/infrastructure/llm/openai_compatible_adapter.py` (limpieza defensiva de bloques `<think>...</think>` si un modelo de razonamiento los incluye en `content`)
+  4. `app/infrastructure/config/settings.py`, `.env.example` y `render.yaml` (solo para actualizar `GROQ_MODEL` y `GROQ_FALLBACK_MODELS` con los IDs exactos verificados en el paso 1)
 
 # TAREAS A IMPLEMENTAR
 
-1. **Entidades de Dominio (`src/domain/entities/memory.ts` — nuevo)**:
-   - Define los tipos puros:
-     - `MemoryCategory`: `'identidad' | 'proyectos' | 'preferencias' | 'rutina' | 'general' | (string & {})`
-     - `MemoryFact`: `{ id: number | string; category: string; key: string; content: string; createdAt?: string; updatedAt?: string }`
-     - `MemoryFactInput`: `{ category: string; key: string; content: string }`
-     - `MemoryList`: `{ total: number; facts: MemoryFact[] }`
+1. **Consultar Modelos Reales de la Cuenta Groq**:
+   - Ejecuta un script corto en Python dentro del `venv` leyendo `GROQ_API_KEY` desde `.env` para llamar a `GET https://api.groq.com/openai/v1/models` y listar los IDs exactos disponibles en la cuenta (sin imprimir la API key).
+   - Identifica los IDs exactos correspondientes a **GPT OSS 120B**, **GPT OSS 20B**, **Qwen 3.8 27B** y verifica si `llama-3.3-70b-versatile` / `llama-3.1-8b-instant` también siguen activos.
+   - Si los modelos `GPT OSS 120B` y `GPT OSS 20B` están disponibles, configura `GROQ_MODEL` con el ID exacto de `GPT OSS 120B` y `GROQ_FALLBACK_MODELS` con `GPT OSS 20B` (y `Qwen 3.8 27B` o `llama-3.3-70b-versatile` si está disponible) como cadena por defecto en `settings.py`, `.env.example` y `render.yaml`.
 
-2. **Cliente HTTP (`src/infrastructure/http/genesisApiClient.ts`)**:
-   - Agrega y exporta, respetando el esquema exacto leído en `memory.py`:
-     - `getMemoryFacts(category?: string): Promise<MemoryList>` → `GET /memory` (con `params: category ? { category } : undefined`).
-     - `saveMemoryFact(input: MemoryFactInput): Promise<MemoryFact>` → `POST /memory`.
-     - `deleteMemoryFact(factId: number | string): Promise<void>` → `DELETE /memory/${factId}`.
+2. **Conectar WebSocket (`/ws/chat`) y Telegram al Orquestador Híbrido**:
+   - En `app/presentation/api/routers/ws.py` (y en `telegram.py` si aplica), reemplaza cualquier uso directo de `GeminiLLMAdapter` por `get_llm_provider()` para que todo el tráfico (HTTP, WebSocket del HUD y Telegram) use la cadena configurada (`Groq → Gemini`).
 
-3. **Hook Orquestador (`src/application/hooks/useGenesisMemory.ts` — nuevo)**:
-   - Maneja:
-     - `facts: MemoryFact[]`
-     - `total: number`
-     - `selectedCategory: string` (`'all'` por defecto)
-     - `isLoading: boolean`
-     - `isSaving: boolean`
-     - `deletingId: number | string | null`
-     - `memoryError: string | null`
-   - Al montar: carga la lista inicial con `getMemoryFacts()` (si falla, guarda mensaje limpio en `memoryError` sin romper el HUD).
-   - Expón acciones limpias:
-     - `refreshFacts(): Promise<void>`
-     - `saveFact(input: MemoryFactInput): Promise<boolean>` (hace `POST /memory` y actualiza/inserta el registro en estado manteniendo el orden sin necesidad de recargar toda la app)
-     - `removeFact(factId: number | string): Promise<boolean>` (hace `DELETE /memory/${factId}` y lo remueve del estado local)
-     - `setSelectedCategory(category: string): void`
-
-4. **Drawer Holográfico de Memoria (`src/presentation/components/hud/MemoryDrawer.tsx` — nuevo)**:
-   - Estética coherente con `CommandConsole.tsx`: panel flotante lateral (`.holo-glass-3d`, `w-full sm:w-[420px] lg:w-[460px]`, `h-[100dvh]`, `z-50`) con `AnimatePresence` y backdrop oscuro clicable (`z-40`).
-   - **Estructura interna:**
-     - **Cabecera:** Icono `Brain` (`lucide-react`), título `MEMORIA // PERFIL` en `font-display`, contador de recuerdos (`total`), botón discreto de refrescar (`RefreshCw`) y botón cerrar (`X`).
-     - **Formulario rápido de guardado/edición:**
-       - Selector de categoría (`identidad`, `proyectos`, `preferencias`, `rutina`, `general`).
-       - Input corto para `clave` (ej. `ciudad`, `proyecto_principal`, `stack`).
-       - Textarea compacto para el detalle/valor.
-       - Botón `Guardar recuerdo` (deshabilitado si faltan campos o `isSaving`). Si el usuario edita un recuerdo existente, al enviarlo con la misma clave el backend hace `upsert` automáticamente.
-     - **Filtros por categoría:** pills compactas (`Todas`, `Identidad`, `Proyectos`, `Preferencias`, `Rutina`, `General`).
-     - **Lista de recuerdos guardados (scroll interno limpio):**
-       - Cada tarjeta muestra badge de categoría con acento neón, clave en `font-mono-tech`, contenido claro, botón discreto de **Editar** (`Pencil`, precarga el formulario superior con ese recuerdo) y botón **Eliminar** (`Trash2`).
-       - Estado vacío claro si aún no hay recuerdos en la categoría seleccionada.
-
-5. **Botón en `StatusHeader.tsx` y Conexión Viva en `GenesisHudPage.tsx`**:
-   - En `StatusHeader.tsx`: agrega un botón minimalista `MEMORIA` (icono `Brain` + contador `memoryCount`) junto al botón `CONSOLA`, recibiendo `memoryCount`, `isMemoryOpen` y `onToggleMemory`.
-   - En `GenesisHudPage.tsx`:
-     - Conecta `useGenesisMemory()`.
-     - Agrega estado `isMemoryOpen` (`false` por defecto) mutuamente excluyente con `isConsoleOpen` (abrir Memoria cierra Consola y viceversa).
-     - **Sincronización automática con la voz:** cuando llegue un evento de telemetría de `save_memory_fact` o `delete_memory_fact` (o al abrir el drawer), llama a `refreshFacts()` para que cualquier dato que GÉNESIS guarde u olvide conversando aparezca reflejado al instante en el contador y en el panel.
-     - Renderiza `<MemoryDrawer />` dentro de `AnimatePresence` cuando `isMemoryOpen === true`.
+3. **Filtro Defensivo de Razonamiento (`openai_compatible_adapter.py`)**:
+   - Agrega un helper limpio (usando `re` estándar) que elimine bloques `<think>...</think>` al inicio o dentro del texto final antes de devolver `LLMReply.content`, evitando que modelos de razonamiento filtren texto interno al subtítulo o a la voz.
 
 # VERIFICACIÓN OBLIGATORIA
-1. Confirma que los campos enviados y leídos en `genesisApiClient.ts` coinciden exactamente con `GENESIS_BACKEND/app/presentation/api/schemas/memory.py`.
-2. Ejecuta `npx tsc --noEmit && npm run build` y confirma 0 errores de TypeScript.
-3. Verifica que `src/domain/` sigue 100% puro (0 imports de `react`, `axios`, `window` ni `import.meta.env`).
-4. Entrégame un reporte breve con los archivos creados/modificados y el resultado del build.
+1. Verifica que `app.main:app` importa sin errores y que ni `ws.py` ni `telegram.py` instancian `GeminiLLMAdapter` directamente.
+2. Ejecuta el chequeo AST de pureza confirmando **0 imports prohibidos** en `app/domain/` y `app/application/`.
+3. Realiza una prueba real rápida de 1 solo mensaje de prueba contra Groq (o prueba unitaria si `GROQ_API_KEY` aún no está en `.env`) confirmando que el modelo principal responde sin errores.
+4. Entrégame un reporte breve con los IDs exactos de modelos encontrados en Groq, los valores recomendados para `.env` y el resultado de las verificaciones.
