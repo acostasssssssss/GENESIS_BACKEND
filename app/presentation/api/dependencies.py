@@ -11,7 +11,8 @@ from app.domain.ports.repositories import (
 )
 from app.domain.ports.skills import SkillRegistryPort
 from app.domain.ports.tts import TTSProviderPort
-from app.infrastructure.llm.gemini_adapter import gemini_adapter
+from app.infrastructure.config.settings import settings
+from app.infrastructure.llm.gemini_adapter import GeminiLLMAdapter
 from app.infrastructure.persistence.sqlalchemy.database import get_db
 from app.infrastructure.persistence.sqlalchemy.repositories import (
     SQLAlchemyConversationRepository,
@@ -34,7 +35,15 @@ def get_memory_repository(
 
 
 def get_llm_provider() -> LLMProviderPort:
-    return gemini_adapter
+    chain = settings.gemini_model_chain
+    primary = chain[0] if chain else settings.GEMINI_MODEL
+    fallbacks = chain[1:] if len(chain) > 1 else []
+    return GeminiLLMAdapter(
+        api_key=settings.GEMINI_API_KEY,
+        model=primary,
+        fallback_models=fallbacks,
+        timeout_seconds=settings.GEMINI_TIMEOUT_SECONDS,
+    )
 
 
 def get_skill_registry() -> SkillRegistryPort:

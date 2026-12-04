@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from typing import Any
 
@@ -19,15 +20,82 @@ from app.infrastructure.config.settings import settings
 logger = logging.getLogger(__name__)
 
 
+def _is_auth_error(exc: Exception) -> bool:
+    code = getattr(exc, "code", None) or getattr(exc, "status_code", None)
+    if code in {401, 403}:
+        return True
+    msg = str(exc).upper()
+    return (
+        "API_KEY_INVALID" in msg
+        or "INVALID_API_KEY" in msg
+        or "PERMISSION_DENIED" in msg
+        or "UNAUTHENTICATED" in msg
+        or "401" in msg
+        or "403" in msg
+    )
+
+
+def _is_retryable_fallback_error(exc: Exception) -> bool:
+    if isinstance(exc, (asyncio.TimeoutError, TimeoutError, ConnectionError, OSError)):
+        return True
+    code = getattr(exc, "code", None) or getattr(exc, "status_code", None)
+    if code in {429, 500, 502, 503, 504}:
+        return True
+    msg = str(exc).upper()
+    retry_tokens = (
+        "503",
+        "UNAVAILABLE",
+        "429",
+        "RESOURCE_EXHAUSTED",
+        "500",
+        "502",
+        "504",
+        "DEADLINE_EXCEEDED",
+        "OVERLOADED",
+        "TIMEOUT",
+        "TEMPORARILY",
+        "CONNECTION",
+    )
+    return any(token in msg for token in retry_tokens)
+
+
 class GeminiLLMAdapter(LLMProviderPort):
-    def __init__(self, api_key: str | None = None, model: str | None = None) -> None:
+    def __init__(
+        self,
+        api_key: str | None = None,
+        model: str | None = None,
+        fallback_models: list[str] | None = None,
+        timeout_seconds: float | None = None,
+    ) -> None:
         self._api_key = api_key if api_key is not None else settings.GEMINI_API_KEY
         self._model = model if model is not None else settings.GEMINI_MODEL
+        if fallback_models is not None:
+            self._fallback_models = list(fallback_models)
+        else:
+            self._fallback_models = [
+                m for m in settings.gemini_model_chain if m != self._model
+            ]
+        self._timeout_seconds = (
+            timeout_seconds
+            if timeout_seconds is not None
+            else settings.GEMINI_TIMEOUT_SECONDS
+        )
         self._client: genai.Client | None = None
 
     @property
     def model_name(self) -> str:
         return self._model
+
+    @property
+    def model_chain(self) -> list[str]:
+        chain: list[str] = []
+        seen: set[str] = set()
+        for candidate in [self._model, *self._fallback_models]:
+            cleaned = candidate.strip()
+            if cleaned and cleaned not in seen:
+                seen.add(cleaned)
+                chain.append(cleaned)
+        return chain
 
     def _get_client(self) -> genai.Client:
         if not self._api_key or not self._api_key.strip():
@@ -82,6 +150,67 @@ class GeminiLLMAdapter(LLMProviderPort):
         ]
         return [types.Tool(function_declarations=declarations)]
 
+    async def _call_with_fallback(
+        self,
+        client: genai.Client,
+        contents: list[types.Content],
+        config: types.GenerateContentConfig,
+        candidates: list[str],
+    ) -> tuple[Any, str]:
+        last_exc: Exception | None = None
+        for idx, model_id in enumerate(candidates):
+            try:
+                response = await asyncio.wait_for(
+                    client.aio.models.generate_content(
+                        model=model_id,
+                        contents=contents,
+                        config=config,
+                    ),
+                    timeout=self._timeout_seconds,
+                )
+                return response, model_id
+            except Exception as exc:
+                last_exc = exc
+                if _is_auth_error(exc):
+                    logger.error(
+                        "Error de autenticación en Gemini API con modelo '%s': %s",
+                        model_id,
+                        exc,
+                    )
+                    raise LLMConfigurationError(
+                        "La clave GEMINI_API_KEY es inválida o no tiene permisos."
+                    ) from exc
+
+                has_next = idx + 1 < len(candidates)
+                if has_next and _is_retryable_fallback_error(exc):
+                    next_model = candidates[idx + 1]
+                    reason = (
+                        f"timeout ({self._timeout_seconds}s)"
+                        if isinstance(exc, (asyncio.TimeoutError, TimeoutError))
+                        else str(exc)
+                    )
+                    logger.warning(
+                        "Modelo '%s' falló (%s). Cambiando automáticamente a respaldo '%s'.",
+                        model_id,
+                        reason,
+                        next_model,
+                    )
+                    continue
+
+                if not has_next:
+                    break
+                # Otros errores no recuperables tampoco deberían ocultar la causa
+                break
+
+        logger.error(
+            "Todos los modelos de la cadena Gemini fallaron (%s). Último error: %s",
+            " -> ".join(candidates),
+            last_exc,
+        )
+        raise LLMProviderError(
+            "No pude conectarme con el motor de IA en este momento. Intenta de nuevo en unos segundos."
+        ) from last_exc
+
     async def generate_reply(
         self,
         messages: list[dict[str, str]],
@@ -101,6 +230,8 @@ class GeminiLLMAdapter(LLMProviderPort):
             tools=gemini_tools,
         )
 
+        candidates = self.model_chain
+        active_model = candidates[0] if candidates else self._model
         traces: list[ToolExecutionTrace] = []
 
         try:
@@ -113,11 +244,17 @@ class GeminiLLMAdapter(LLMProviderPort):
                         )
                     )
 
-                response = await client.aio.models.generate_content(
-                    model=self._model,
+                # Priorizar el último modelo que respondió bien si ya hubo fallback en una ronda anterior
+                ordered_candidates = [active_model] + [
+                    m for m in candidates if m != active_model
+                ]
+                response, used_model = await self._call_with_fallback(
+                    client=client,
                     contents=contents,
                     config=config,
+                    candidates=ordered_candidates,
                 )
+                active_model = used_model
 
                 function_calls = getattr(response, "function_calls", None) or []
                 if not function_calls or tool_executor is None:
@@ -126,13 +263,16 @@ class GeminiLLMAdapter(LLMProviderPort):
                         raise LLMProviderError("Gemini devolvió una respuesta vacía.")
                     return LLMReply(
                         text=text,
-                        model=self._model,
+                        model=active_model,
                         tools_used=traces,
                     )
 
-                candidates = getattr(response, "candidates", None) or []
-                if candidates and getattr(candidates[0], "content", None) is not None:
-                    contents.append(candidates[0].content)
+                resp_candidates = getattr(response, "candidates", None) or []
+                if (
+                    resp_candidates
+                    and getattr(resp_candidates[0], "content", None) is not None
+                ):
+                    contents.append(resp_candidates[0].content)
 
                 response_parts: list[types.Part] = []
                 for fc in function_calls:
@@ -180,15 +320,15 @@ class GeminiLLMAdapter(LLMProviderPort):
                     "Se alcanzó el límite máximo de ejecución de herramientas "
                     "antes de generar una respuesta final."
                 ),
-                model=self._model,
+                model=active_model,
                 tools_used=traces,
             )
         except (LLMConfigurationError, LLMProviderError):
             raise
         except Exception as exc:
-            logger.exception("Error al comunicarse con Gemini API.")
+            logger.exception("Error inesperado en GeminiLLMAdapter.")
             raise LLMProviderError(
-                "No se pudo obtener respuesta del modelo de IA en este momento."
+                "No pude conectarme con el motor de IA en este momento. Intenta de nuevo en unos segundos."
             ) from exc
 
 

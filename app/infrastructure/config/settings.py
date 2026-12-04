@@ -11,6 +11,8 @@ class Settings(BaseSettings):
     CORS_ORIGINS: str = "http://localhost:5173,http://localhost:3000"
     GEMINI_API_KEY: str = ""
     GEMINI_MODEL: str = "gemini-4-hydrogen"
+    GEMINI_FALLBACK_MODELS: str = "gemini-4-neon,gemini-4-carbon"
+    GEMINI_TIMEOUT_SECONDS: float = 18.0
     DATABASE_URL: str = ""
     TELEGRAM_BOT_TOKEN: str = ""
     TELEGRAM_WEBHOOK_SECRET: str = ""
@@ -32,6 +34,18 @@ class Settings(BaseSettings):
             for origin in self.CORS_ORIGINS.split(",")
             if origin.strip()
         ]
+
+    @property
+    def gemini_model_chain(self) -> list[str]:
+        raw_items = [self.GEMINI_MODEL, *self.GEMINI_FALLBACK_MODELS.split(",")]
+        chain: list[str] = []
+        seen: set[str] = set()
+        for item in raw_items:
+            cleaned = item.strip()
+            if cleaned and cleaned not in seen:
+                seen.add(cleaned)
+                chain.append(cleaned)
+        return chain
 
     @property
     def telegram_allowed_chat_ids_set(self) -> set[int]:

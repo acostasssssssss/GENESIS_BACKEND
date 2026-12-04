@@ -52,6 +52,17 @@ Lote 5.1 (Backend — GENESIS_BACKEND): Instalamos edge-tts y creamos el módulo
 
 Lote 5.2 (Frontend — GENESIS_FRONTEND): Activamos el botón central del micrófono con Web Speech API (escuchándote en español y mostrando lo que dices en vivo en el subtítulo holográfico), conectamos la reproducción del MP3 del backend con respaldo automático de speechSynthesis, agregamos un selector discreto de voz/silencio y sincronizamos el estado listening / speaking con HoloCore y NeuralPanel (incluyendo interrupción inmediata si le vuelves a hablar mientras responde).
 
+
+
+Lote 7.1 (este paso — Backend):
+
+Cadena de 3 modelos (GEMINI_MODEL principal + 2 modelos de respaldo opcionales configurables en .env) con timeout por intento. Si el principal devuelve 503, 429 o se demora demasiado, salta silenciosamente al respaldo 1 y luego al respaldo 2 sin mostrarte error en pantalla.
+
+Nueva personalidad conversacional humana en el system prompt: tono cercano, fluido, natural para hablar en voz alta y sin muletillas robóticas ("Como asistente de IA...", "Procesando solicitud...").
+
+Lote 7.2 (siguiente paso — Frontend):
+
+Cola de audio por frases (pipelined TTS) en useGenesisVoice para que empiece a hablar mucho antes.
 ------------------------------------------------------------------------------------------
 
 Esta segunda dirección se acerca mucho más a lo que describes: GÉNESIS como una presencia holográfica, no como un software tradicional.

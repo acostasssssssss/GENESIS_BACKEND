@@ -1,50 +1,49 @@
 # ROL Y CONTEXTO
-Actúa como un Arquitecto Frontend Senior especialista en React 19, TypeScript, Clean Architecture y `Web Speech API`.
+Actúa como un Arquitecto Frontend Senior especialista en React 19, TypeScript, Clean Architecture, Axios y reproducción de audio de baja latencia en navegador.
 
-Seguimos mejorando **GÉNESIS** en:
+Seguimos evolucionando **GÉNESIS** en:
 `C:\Users\carlos\Desktop\404-API-PY\GENESIS\GENESIS_FRONTEND`
 
-Ejecutaremos el **Lote 6.5B: Dictado Inteligente con Tolerancia a Pausas (Modo Continuo + Temporizador de Silencio)**.
+El backend ya cuenta con respaldo automático entre modelos y respuestas conversacionales cortas. Ahora ejecutaremos el **Lote 7.2: Cola de Audio por Frases con Pre-carga en Paralelo (Pipelined TTS) y Cancelación Inmediata (`AbortController`)**.
 
 # REGLA ESTRICTA DE ALCANCE
 - **NO** instales nuevas dependencias.
-- **NO** toques `src/domain/`, `HoloCore.tsx`, `TelemetryPanel.tsx`, `NeuralPanel.tsx`, `StatusHeader.tsx`, `CommandConsole.tsx` ni `src/index.css`.
-- Modifica **únicamente** estos 3 archivos:
-  1. `src/infrastructure/voice/browserVoiceAdapter.ts`
-  2. `src/application/hooks/useGenesisVoice.ts`
-  3. `src/presentation/pages/GenesisHudPage.tsx`
+- **REGLA DE DEPENDENCIA ESTRICTA:** `src/domain/` debe seguir 100% TypeScript puro.
+- Modifica **únicamente** estos archivos:
+  1. `src/infrastructure/http/genesisApiClient.ts`
+  2. `src/infrastructure/voice/browserVoiceAdapter.ts`
+  3. `src/application/hooks/useGenesisVoice.ts`
+- **NO** toques `src/domain/`, `HoloCore.tsx`, `TelemetryPanel.tsx`, `NeuralPanel.tsx`, `StatusHeader.tsx`, `CommandConsole.tsx`, `GenesisHudPage.tsx` ni `src/index.css`.
 
 # TAREAS A IMPLEMENTAR
 
-1. **Dictado Continuo con Temporizador de Silencio (`src/infrastructure/voice/browserVoiceAdapter.ts`)**:
-   - Cambia `recognition.continuous = true` y mantén `recognition.interimResults = true` y `lang = 'es-CO'`.
-   - Agrega un parámetro opcional `silenceTimeoutMs?: number` (default `2400` ms) en `startListening(...)`.
-   - **Acumulación sin cortes prematuros:**
-     - Mantén un buffer interno para los segmentos finalizados (`finalTranscript`) y el segmento parcial actual (`interimTranscript`).
-     - En cada evento `onresult`: reconstruye el texto completo acumulado (`[finalTranscript, interimTranscript].filter(Boolean).join(' ').trim()`), emítelo inmediatamente a `onInterim(fullText)` y **reinicia el `setTimeout` de silencio (`2400ms`)**.
-     - El temporizador de silencio solo empieza a correr una vez que el usuario ya pronunció al menos una palabra (si aún no habla, no lo cortes a los 2.4s).
-   - **Entrega única garantizada (`hasDeliveredFinal`):**
-     - Cuando el temporizador de silencio expire y exista texto acumulado, detén el reconocimiento y dispara `onFinal(fullText)` **una sola vez**.
-     - Agrega un método `stopListening(options?: { commit?: boolean }): void` (default `commit: true`):
-       - Si `commit === true` y hay texto acumulado sin enviar, dispara `onFinal(fullText)` antes de cerrar.
-       - Si `commit === false` (cancelación manual), descarta el buffer, limpia el temporizador y cierra sin disparar `onFinal`.
-     - Si el navegador cierra el reconocimiento inesperadamente (`onend`) mientras había texto acumulado y aún no se entregó, haz commit seguro de `fullText` (o respeta `hasDeliveredFinal` para nunca enviar el mismo mensaje dos veces).
-   - Asegúrate de limpiar siempre el `silenceTimer` en `onend`, `onerror` y `stopListening`.
+1. **Soporte de Cancelación en `src/infrastructure/http/genesisApiClient.ts`**:
+   - Actualiza `synthesizeSpeech(text: string, voice?: string, signal?: AbortSignal): Promise<Blob>` para pasar `signal` a la petición `POST /voice/speak` de Axios.
+   - Permite detectar errores de cancelación (`axios.isCancel(err)` o `err.name === 'CanceledError'` / `'AbortError'`) sin reportarlos como fallos de voz en la interfaz.
 
-2. **Hook `src/application/hooks/useGenesisVoice.ts`**:
-   - Actualiza `toggleListening()` para que:
-     - Si está escuchando, llame `stopListening({ commit: true })` (envía de inmediato lo que ya dictaste sin tener que esperar los 2.4s).
-     - Si no está escuchando, haga barge-in (`stopSpeaking()`) e inicie `startListening({ silenceTimeoutMs: 2400, ... })`.
-   - Agrega una acción `cancelListening()` que llame `stopListening({ commit: false })` y limpie `interimTranscript`, por si el usuario decide cancelar lo que estaba dictando sin enviarlo.
-   - Expón `cancelListening` en el retorno del hook.
+2. **Reproducción Secuencial Limpia en `src/infrastructure/voice/browserVoiceAdapter.ts`**:
+   - Asegúrate de que `playAudioBlob(blob, callbacks)` resuelva su `Promise` **cuando el audio termine de reproducirse** (o se detenga limpiamente), liberando siempre `URL.revokeObjectURL(url)` tanto en `onended`, `onerror` como en `stopSpeaking()`.
+   - Mantén `speakFallback(text, callbacks)` funcionando como respaldo automático cuando el backend falle.
 
-3. **Feedback Claro en el HUD (`src/presentation/pages/GenesisHudPage.tsx`)**:
-   - Mientras `isListening === true`:
-     - En el subtítulo holográfico vivo, muestra el texto completo que se va construyendo (`interimTranscript`) o `"Escuchando... haz pausas con calma al hablar"` si aún no detecta palabras.
-     - En el dock inferior junto al botón de micrófono activo, agrega un botón discreto de **Cancelar (`X`)** que llame a `cancelListening()` (y el botón principal del micrófono cuando está escuchando actúa como **"Enviar ahora"** con tooltip claro).
+3. **Divisor de Frases y Pipeline de Pre-carga en `src/application/hooks/useGenesisVoice.ts`**:
+   - Implementa una función pura `splitTextForSpeech(text: string): string[]` que:
+     - Limpie Markdown básico (`**`, `*`, backticks, encabezados `#`, enlaces `[texto](url)` dejando solo `texto`) para no enviar fragmentos vacíos.
+     - Divida el texto por fin de oración (`.`, `?`, `!`, saltos de línea) **sin partir abreviaturas ni horas/decimales comunes en español** (ej. `a. m.`, `p. m.`, `Dr.`, `Sr.`, `Sra.`, `etc.`, `18.0`, `v0.1.0`).
+     - Agrupe fragmentos excesivamente cortos (< 25 caracteres) con el siguiente si no es la primera frase, para no disparar peticiones HTTP innecesarias, pero manteniendo la **primera frase ágil y corta** para que el audio arranque lo antes posible.
+   - Implementa el **pipeline secuencial con pre-carga** dentro de `speak(text: string)`:
+     - Mantén un contador `playbackRunIdRef` y un `AbortController` ref (`abortControllerRef`).
+     - Al iniciar `speak(text)`:
+       1. Llama a `stopSpeaking()` (que aborta el `AbortController` previo, incrementa `playbackRunIdRef` y detiene cualquier audio en curso).
+       2. Crea un nuevo `AbortController` y captura `const runId = playbackRunIdRef.current`.
+       3. Divide el texto en `chunks = splitTextForSpeech(text)`. Si está vacío, retorna.
+       4. **Pre-carga inteligente:** inicia la promesa `synthesizeSpeech(chunks[0], selectedVoice, controller.signal)` de inmediato y, si existe `chunks[1]`, pre-carga también `chunks[1]` en paralelo (manteniendo siempre 1 frase adelantada en cola mientras se reproduce la actual).
+       5. Reproduce cada `Blob` en orden estricto (`0, 1, 2...`). Mantén `isSpeaking = true` de forma continua desde que arranca la primera frase hasta que termine la última (sin parpadear a `false` entre frases).
+       6. Antes y después de cada `await`, verifica `if (runId !== playbackRunIdRef.current || controller.signal.aborted) return;` para garantizar interrupción instantánea (*barge-in*) sin fugas ni solapamientos.
+       7. Si la síntesis de una frase falla por un error real (no por aborto/cancelación), dispara `speakFallback` con el texto restante (`chunks.slice(i).join(' ')`) para que GÉNESIS nunca se quede muda.
+   - Asegúrate de que `stopSpeaking()`, `toggleVoiceEnabled()` (al desactivar) y el cleanup del `useEffect` al desmontar aborten el `AbortController` activo y detengan el audio.
 
 # VERIFICACIÓN OBLIGATORIA
 1. Ejecuta `npx tsc --noEmit && npm run build` y confirma 0 errores de TypeScript.
-2. Verifica que `src/domain/` sigue intacto y puro.
-3. Confirma que `browserVoiceAdapter.ts` limpia el temporizador de silencio (`clearTimeout`) y protege contra doble envío (`hasDeliveredFinal`).
+2. Verifica que `src/domain/` sigue 100% intacto y puro.
+3. Confirma en `useGenesisVoice.ts` y `genesisApiClient.ts` el uso de `AbortController` / `AbortSignal`, `playbackRunIdRef` y la limpieza de `URL.revokeObjectURL` en `browserVoiceAdapter.ts`.
 4. Entrégame un reporte breve con los archivos modificados y el resultado del build.

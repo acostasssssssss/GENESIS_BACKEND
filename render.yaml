@@ -14,6 +14,10 @@ services:
         value: "false"
       - key: GEMINI_MODEL
         value: "gemini-4-hydrogen"
+      - key: GEMINI_FALLBACK_MODELS
+        value: "gemini-4-neon,gemini-4-carbon"
+      - key: GEMINI_TIMEOUT_SECONDS
+        value: "18.0"
       - key: TTS_VOICE
         value: "es-CO-SalomeNeural"
       - key: TTS_RATE
