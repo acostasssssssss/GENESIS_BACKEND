@@ -1,54 +1,54 @@
 # ROL Y CONTEXTO
-Actúa como un Ingeniero Backend Senior en Python y FastAPI. Estamos construyendo **GÉNESIS** en:
+Actúa como un Ingeniero Backend Senior en Python, FastAPI e Integración de LLMs. Seguimos construyendo **GÉNESIS** en:
 `C:\Users\carlos\Desktop\404-API-PY\GENESIS\GENESIS_BACKEND`
 
-La Fase 0 (scaffolding y `venv`) ya está completada. Ahora ejecutaremos el **Lote 1.1: Configuración base, Arranque y Health Check**.
+El Lote 1.1 (`/health`, `config.py` y `main.py`) ya está verificado. Ahora ejecutaremos el **Lote 1.2: Integración con Gemini, Personalidad Base y Endpoint `/chat`**.
 
 # REGLA ESTRICTA DE ALCANCE
-- Modifica **únicamente** estos 4 archivos:
-  1. `.env.example`
-  2. `app/core/config.py`
-  3. `app/routers/health.py`
-  4. `app/main.py`
-- **NO** toques otros archivos `.py` ni instales nuevas dependencias en este lote.
-- **NO** crees todavía lógica de Gemini ni de base de datos.
+- Instala únicamente el SDK oficial de Google GenAI: `google-genai` dentro del `venv` y actualiza `requirements.txt`.
+- Modifica **únicamente** estos archivos:
+  1. `app/core/prompts.py`
+  2. `app/schemas/chat.py`
+  3. `app/services/gemini_service.py`
+  4. `app/routers/chat.py`
+  5. `app/main.py` (solo para incluir `chat.router`)
+  6. `requirements.txt`
+- **NO** implementes base de datos, memoria persistente, WebSockets ni skills todavía (eso irá en lotes posteriores).
+- **NO** modifiques ni leas credenciales reales del usuario; el servicio debe leer `settings.GEMINI_API_KEY` y manejar limpiamente el caso en que aún esté vacía.
 
 # TAREAS A IMPLEMENTAR
 
-1. **`.env.example`**:
-   Define las variables de entorno base con valores de ejemplo seguros:
-   - `APP_NAME=GENESIS`
-   - `APP_VERSION=0.1.0`
-   - `ENVIRONMENT=development`
-   - `DEBUG=true`
-   - `CORS_ORIGINS=http://localhost:5173,http://localhost:3000`
-   - `GEMINI_API_KEY=` (vacío por ahora)
-   - `GEMINI_MODEL=gemini-2.5-flash`
-   - `DATABASE_URL=` (vacío por ahora)
+1. **Dependencia:**
+   - Instala `google-genai` en el `venv` y regístrala en `requirements.txt`.
 
-2. **`app/core/config.py`**:
-   - Usa `pydantic_settings.BaseSettings` y `SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")`.
-   - Declara los campos tipados que correspondan a `.env.example` (con defaults sensatos para que la app pueda arrancar aunque aún no exista `.env` ni estén llenas `GEMINI_API_KEY` o `DATABASE_URL`).
-   - Agrega una propiedad `cors_origins_list -> list[str]` que parsee `CORS_ORIGINS` separado por comas y limpie espacios.
-   - Expón `get_settings()` con `@lru_cache` y una instancia `settings = get_settings()`.
+2. **`app/core/prompts.py`**:
+   - Define una constante `GENESIS_SYSTEM_PROMPT` en español que establezca la identidad de **GÉNESIS**:
+     - Asistente personal inteligente y socio técnico de Carlos (estilo J.A.R.V.I.S.: preciso, directo, proactivo, con tono tecnológico elegante pero natural y sin relleno innecesario).
+     - Enfoque pragmático orientado a desarrollo de software, arquitectura, productividad y gestión de proyectos.
+     - Respuestas claras y concisas por defecto, ampliando solo cuando se solicite profundidad técnica.
 
-3. **`app/routers/health.py`**:
-   - Crea un `APIRouter(tags=["Health"])`.
-   - Implementa `GET /health` (este endpoint también servirá para mantener activo el servicio en Render) que devuelva un JSON limpio con:
-     - `status`: `"online"`
-     - `service`: `settings.APP_NAME`
-     - `version`: `settings.APP_VERSION`
-     - `environment`: `settings.ENVIRONMENT`
-     - `timestamp`: fecha/hora actual en UTC formato ISO 8601 (`datetime.now(timezone.utc).isoformat()`).
+3. **`app/schemas/chat.py`**:
+   - Crea los modelos Pydantic:
+     - `ChatRequest`: `message: str` (validado con `min_length=1`, sin espacios vacíos) y `session_id: str | None = None`.
+     - `ChatResponse`: `reply: str`, `model: str`, `session_id: str`.
 
-4. **`app/main.py`**:
-   - Configura un `lifespan` asíncrono básico (con logs simples de arranque y apagado usando el módulo estándar `logging`).
-   - Instancia `FastAPI` usando `title`, `version` y `lifespan`.
-   - Agrega `CORSMiddleware` usando `settings.cors_origins_list`.
-   - Incluye `health.router`.
-   - Agrega un endpoint raíz `GET /` simple que devuelva `{"message": "GENESIS Core online", "docs": "/docs"}`.
+4. **`app/services/gemini_service.py`**:
+   - Crea una clase `GeminiService` (o funciones limpias y testeables) usando el SDK oficial `from google import genai` y `from google.genai import types`.
+   - Implementa un método asíncrono `generate_reply(message: str) -> str` que use `client.aio.models.generate_content(...)` con:
+     - `model=settings.GEMINI_MODEL`
+     - `contents=message`
+     - `config=types.GenerateContentConfig(system_instruction=GENESIS_SYSTEM_PROMPT)`
+   - Si `settings.GEMINI_API_KEY` está vacía, lanza una excepción clara (`RuntimeError("GEMINI_API_KEY no está configurada en el entorno.")`).
+   - Maneja errores de la API de Gemini capturándolos y relanzando un error descriptivo para que el router no exponga trazas internas.
+
+5. **`app/routers/chat.py` y `app/main.py`**:
+   - Crea un `APIRouter(prefix="/chat", tags=["Chat"])` con un endpoint `POST /chat` que reciba `ChatRequest` y devuelva `ChatResponse`.
+   - Si no viene `session_id`, genera un UUID4 temporal como string.
+   - Si falta la API key, responde HTTP `503 Service Unavailable` con un mensaje claro; si falla la comunicación con Gemini, responde HTTP `502 Bad Gateway`.
+   - Registra `chat.router` en `app/main.py`.
 
 # VERIFICACIÓN OBLIGATORIA
-1. Activa el `venv` y valida que `app.main:app` importa sin errores.
-2. Haz una prueba rápida (levantando brevemente uvicorn o usando el cliente/import directo en Python) para confirmar que `GET /health` responde HTTP 200 con el JSON esperado.
-3. Entrégame un reporte breve con los archivos modificados y el resultado exacto de la prueba de `/health`.
+1. Verifica que `app.main:app` importa sin errores en el `venv`.
+2. Comprueba que la ruta `POST /chat` aparece registrada en el esquema OpenAPI de FastAPI (`/openapi.json` o `app.routes`).
+3. Haz una prueba controlada sin API key (o con el entorno actual) para confirmar que responde limpiamente con el código HTTP esperado y sin crashear el servidor.
+4. Entrégame un reporte breve con la versión instalada de `google-genai`, los archivos modificados y el resultado de la verificación.
