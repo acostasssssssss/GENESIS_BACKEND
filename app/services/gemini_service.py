@@ -26,14 +26,49 @@ class GeminiService:
             self._client = genai.Client(api_key=self._api_key.strip())
         return self._client
 
-    async def generate_reply(self, message: str) -> str:
+    @staticmethod
+    def build_contents(messages: list[dict[str, str]]) -> list[types.Content]:
+        role_map = {
+            "user": "user",
+            "assistant": "model",
+        }
+        contents: list[types.Content] = []
+        for msg in messages:
+            mapped_role = role_map.get(msg.get("role", ""), "user")
+            text = msg.get("content", "")
+            contents.append(
+                types.Content(
+                    role=mapped_role,
+                    parts=[types.Part.from_text(text=text)],
+                )
+            )
+        return contents
+
+    @staticmethod
+    def build_system_instruction(memory_context: str | None = None) -> str:
+        if not memory_context or not memory_context.strip():
+            return GENESIS_SYSTEM_PROMPT
+        return (
+            f"{GENESIS_SYSTEM_PROMPT}\n\n"
+            f"Contexto de memoria a largo plazo sobre Carlos y sus proyectos:\n"
+            f"{memory_context.strip()}"
+        )
+
+    async def generate_reply(
+        self,
+        messages: list[dict[str, str]],
+        memory_context: str | None = None,
+    ) -> str:
         client = self._get_client()
+        contents = self.build_contents(messages)
+        system_instruction = self.build_system_instruction(memory_context)
+
         try:
             response = await client.aio.models.generate_content(
                 model=self._model,
-                contents=message,
+                contents=contents,
                 config=types.GenerateContentConfig(
-                    system_instruction=GENESIS_SYSTEM_PROMPT,
+                    system_instruction=system_instruction,
                 ),
             )
             text = (response.text or "").strip()

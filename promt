@@ -1,54 +1,63 @@
 # ROL Y CONTEXTO
-Actúa como un Ingeniero Backend Senior en Python, FastAPI e Integración de LLMs. Seguimos construyendo **GÉNESIS** en:
+Actúa como un Ingeniero Backend Senior en Python, FastAPI, SQLAlchemy Async e Integración de LLMs (`google-genai`). Seguimos construyendo **GÉNESIS** en:
 `C:\Users\carlos\Desktop\404-API-PY\GENESIS\GENESIS_BACKEND`
 
-El Lote 1.1 (`/health`, `config.py` y `main.py`) ya está verificado. Ahora ejecutaremos el **Lote 1.2: Integración con Gemini, Personalidad Base y Endpoint `/chat`**.
+Los Lotes 1.1, 1.2 y 1.3 están completos y la base de datos en Neon ya tiene las tablas `conversation_sessions`, `messages` y `memory_facts`. Ahora ejecutaremos el **Lote 1.4: Servicio de Memoria, Orquestador y Chat con Persistencia**.
 
 # REGLA ESTRICTA DE ALCANCE
-- Instala únicamente el SDK oficial de Google GenAI: `google-genai` dentro del `venv` y actualiza `requirements.txt`.
-- Modifica **únicamente** estos archivos:
-  1. `app/core/prompts.py`
-  2. `app/schemas/chat.py`
-  3. `app/services/gemini_service.py`
-  4. `app/routers/chat.py`
-  5. `app/main.py` (solo para incluir `chat.router`)
-  6. `requirements.txt`
-- **NO** implementes base de datos, memoria persistente, WebSockets ni skills todavía (eso irá en lotes posteriores).
-- **NO** modifiques ni leas credenciales reales del usuario; el servicio debe leer `settings.GEMINI_API_KEY` y manejar limpiamente el caso en que aún esté vacía.
+- **NO** instales nuevas dependencias en este lote.
+- Modifica **únicamente** estos 5 archivos:
+  1. `app/services/memory_service.py`
+  2. `app/services/gemini_service.py`
+  3. `app/services/orchestrator.py`
+  4. `app/schemas/chat.py`
+  5. `app/routers/chat.py`
+- **NO** implementes todavía skills/function calling, WebSockets ni Telegram (irán en la Fase 2 y 3).
 
 # TAREAS A IMPLEMENTAR
 
-1. **Dependencia:**
-   - Instala `google-genai` en el `venv` y regístrala en `requirements.txt`.
+1. **`app/services/memory_service.py`**:
+   Crea una clase `MemoryService` que reciba `db: AsyncSession` e implemente métodos asíncronos limpios:
+   - `get_or_create_session(session_id: str | None, channel: str = "api") -> ConversationSession`:
+     - Si viene `session_id` y existe en BD, la devuelve.
+     - Si viene `session_id` y no existe (o es `None`), crea una nueva `ConversationSession` (usando ese ID o generando un UUID4 string) y hace `flush`/`commit`.
+   - `save_message(session_id: str, role: str, content: str, model: str | None = None) -> Message`:
+     - Inserta el mensaje en `messages`, actualiza `updated_at` de la sesión y guarda.
+   - `get_recent_messages(session_id: str, limit: int = 20) -> list[Message]`:
+     - Devuelve los últimos `limit` mensajes de la sesión ordenados cronológicamente (del más antiguo al más reciente).
+   - `get_active_facts(limit: int = 20) -> list[MemoryFact]`:
+     - Devuelve los hechos activos (`is_active == True`) ordenados por `importance` descendente y `updated_at` descendente.
 
-2. **`app/core/prompts.py`**:
-   - Define una constante `GENESIS_SYSTEM_PROMPT` en español que establezca la identidad de **GÉNESIS**:
-     - Asistente personal inteligente y socio técnico de Carlos (estilo J.A.R.V.I.S.: preciso, directo, proactivo, con tono tecnológico elegante pero natural y sin relleno innecesario).
-     - Enfoque pragmático orientado a desarrollo de software, arquitectura, productividad y gestión de proyectos.
-     - Respuestas claras y concisas por defecto, ampliando solo cuando se solicite profundidad técnica.
+2. **`app/services/gemini_service.py`**:
+   - Actualiza `generate_reply` para aceptar:
+     - `messages: list[dict[str, str]]` (historial completo incluyendo el último mensaje del usuario, donde cada item tiene `role` y `content`).
+     - `memory_context: str | None = None` (bloque opcional con hechos de memoria a largo plazo que se anexa a `GENESIS_SYSTEM_PROMPT`).
+   - **Importante para `google-genai`**: mapea correctamente los roles al construir `types.Content`:
+     - `"user"` → `"user"`
+     - `"assistant"` → `"model"`
+     - Usa `types.Part.from_text(text=msg["content"])`.
+   - Mantén el mismo manejo seguro de errores (`RuntimeError` si falta API key y `GeminiAPIError` si falla la API).
 
-3. **`app/schemas/chat.py`**:
-   - Crea los modelos Pydantic:
-     - `ChatRequest`: `message: str` (validado con `min_length=1`, sin espacios vacíos) y `session_id: str | None = None`.
-     - `ChatResponse`: `reply: str`, `model: str`, `session_id: str`.
+3. **`app/services/orchestrator.py`**:
+   - Crea una clase `GenesisOrchestrator` que coordine `MemoryService` y `GeminiService`.
+   - Implementa `async def handle_chat(db: AsyncSession, message: str, session_id: str | None = None, channel: str = "api") -> dict`:
+     1. Obtiene o crea la sesión en Neon.
+     2. Recupera los últimos mensajes de la sesión y los `MemoryFact` activos (formateándolos en un bloque de texto claro para el contexto del sistema si existen).
+     3. Guarda el mensaje del usuario (`role="user"`).
+     4. Construye la lista de historial + mensaje actual y llama a `GeminiService.generate_reply(...)`.
+     5. Guarda la respuesta de Génesis (`role="assistant"`, `model=settings.GEMINI_MODEL`).
+     6. Devuelve `{"reply": reply, "model": settings.GEMINI_MODEL, "session_id": session.id}`.
 
-4. **`app/services/gemini_service.py`**:
-   - Crea una clase `GeminiService` (o funciones limpias y testeables) usando el SDK oficial `from google import genai` y `from google.genai import types`.
-   - Implementa un método asíncrono `generate_reply(message: str) -> str` que use `client.aio.models.generate_content(...)` con:
-     - `model=settings.GEMINI_MODEL`
-     - `contents=message`
-     - `config=types.GenerateContentConfig(system_instruction=GENESIS_SYSTEM_PROMPT)`
-   - Si `settings.GEMINI_API_KEY` está vacía, lanza una excepción clara (`RuntimeError("GEMINI_API_KEY no está configurada en el entorno.")`).
-   - Maneja errores de la API de Gemini capturándolos y relanzando un error descriptivo para que el router no exponga trazas internas.
+4. **`app/schemas/chat.py`**:
+   - Agrega `channel: str = "api"` opcional en `ChatRequest`.
+   - Agrega `MessageItem` (`id`, `role`, `content`, `model`, `created_at`) y `SessionHistoryResponse` (`session_id`, `channel`, `messages: list[MessageItem]`) con `ConfigDict(from_attributes=True)`.
 
-5. **`app/routers/chat.py` y `app/main.py`**:
-   - Crea un `APIRouter(prefix="/chat", tags=["Chat"])` con un endpoint `POST /chat` que reciba `ChatRequest` y devuelva `ChatResponse`.
-   - Si no viene `session_id`, genera un UUID4 temporal como string.
-   - Si falta la API key, responde HTTP `503 Service Unavailable` con un mensaje claro; si falla la comunicación con Gemini, responde HTTP `502 Bad Gateway`.
-   - Registra `chat.router` en `app/main.py`.
+5. **`app/routers/chat.py`**:
+   - Actualiza `POST /chat` para inyectar `db: AsyncSession = Depends(get_db)` y delegar la ejecución a `GenesisOrchestrator`.
+   - Agrega `GET /chat/sessions/{session_id}/history` para consultar el historial guardado de una sesión (devuelve HTTP `404` si la sesión no existe).
 
 # VERIFICACIÓN OBLIGATORIA
 1. Verifica que `app.main:app` importa sin errores en el `venv`.
-2. Comprueba que la ruta `POST /chat` aparece registrada en el esquema OpenAPI de FastAPI (`/openapi.json` o `app.routes`).
-3. Haz una prueba controlada sin API key (o con el entorno actual) para confirmar que responde limpiamente con el código HTTP esperado y sin crashear el servidor.
-4. Entrégame un reporte breve con la versión instalada de `google-genai`, los archivos modificados y el resultado de la verificación.
+2. Confirma que `POST /chat` y `GET /chat/sessions/{session_id}/history` están registradas en OpenAPI.
+3. Si `.env` ya tiene `DATABASE_URL` y `GEMINI_API_KEY` válidas, realiza una prueba rápida de flujo (o prueba unitaria controlada con mocks si prefieres no consumir cuota) validando el mapeo de roles `"assistant" -> "model"` y la construcción de `types.Content`.
+4. Entrégame un reporte breve con los archivos modificados y el resultado de las validaciones.

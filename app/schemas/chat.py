@@ -1,4 +1,6 @@
-from pydantic import BaseModel, Field, field_validator
+from datetime import datetime
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class ChatRequest(BaseModel):
@@ -6,6 +8,10 @@ class ChatRequest(BaseModel):
     session_id: str | None = Field(
         default=None,
         description="Identificador opcional de la sesión de conversación.",
+    )
+    channel: str = Field(
+        default="api",
+        description="Canal de origen del mensaje (api, web, telegram, desktop).",
     )
 
     @field_validator("message")
@@ -21,3 +27,21 @@ class ChatResponse(BaseModel):
     reply: str
     model: str
     session_id: str
+
+
+class MessageItem(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    role: str
+    content: str
+    model: str | None = None
+    created_at: datetime
+
+
+class SessionHistoryResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    session_id: str
+    channel: str
+    messages: list[MessageItem]
