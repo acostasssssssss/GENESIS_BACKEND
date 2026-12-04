@@ -42,6 +42,14 @@ class MemoryRepositoryPort(ABC):
         """Devuelve los hechos activos ordenados por importancia y fecha."""
 
     @abstractmethod
+    async def list_facts(
+        self,
+        category: str | None = None,
+        limit: int = 100,
+    ) -> list[MemoryFactEntity]:
+        """Lista los hechos activos, opcionalmente filtrados por categoría."""
+
+    @abstractmethod
     async def upsert_fact(
         self,
         category: str,
@@ -49,4 +57,12 @@ class MemoryRepositoryPort(ABC):
         content: str,
         importance: int = 3,
     ) -> MemoryFactEntity:
-        """Crea o actualiza un hecho activo por (category, key)."""
+        """Crea o actualiza un hecho activo por clave normalizada."""
+
+    @abstractmethod
+    async def delete_fact_by_id(self, fact_id: int) -> bool:
+        """Elimina un hecho por su ID. Retorna True si existía."""
+
+    @abstractmethod
+    async def delete_fact_by_key(self, key: str) -> bool:
+        """Elimina un hecho activo por su clave normalizada. Retorna True si existía."""

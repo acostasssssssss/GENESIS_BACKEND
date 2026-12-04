@@ -1,49 +1,79 @@
 # ROL Y CONTEXTO
-Actúa como un Arquitecto Frontend Senior especialista en React 19, TypeScript, Clean Architecture, Axios y reproducción de audio de baja latencia en navegador.
+Actúa como un Arquitecto Frontend Senior especialista en React 19, TypeScript, Clean Architecture, Axios, Tailwind CSS v4 y Framer Motion.
 
-Seguimos evolucionando **GÉNESIS** en:
+Seguimos construyendo el frontend HUD de **GÉNESIS** en:
 `C:\Users\carlos\Desktop\404-API-PY\GENESIS\GENESIS_FRONTEND`
 
-El backend ya cuenta con respaldo automático entre modelos y respuestas conversacionales cortas. Ahora ejecutaremos el **Lote 7.2: Cola de Audio por Frases con Pre-carga en Paralelo (Pipelined TTS) y Cancelación Inmediata (`AbortController`)**.
+El backend (`GENESIS_BACKEND`) ya expone `GET /memory`, `POST /memory` y `DELETE /memory/{fact_id}`, además de las skills `save_memory_fact` y `delete_memory_fact`. Ahora ejecutaremos la **Fase 8 — Lote 8.2: Panel Holográfico de Memoria Personal (`MemoryDrawer`) y Sincronización en Vivo**.
 
 # REGLA ESTRICTA DE ALCANCE
 - **NO** instales nuevas dependencias.
-- **REGLA DE DEPENDENCIA ESTRICTA:** `src/domain/` debe seguir 100% TypeScript puro.
-- Modifica **únicamente** estos archivos:
-  1. `src/infrastructure/http/genesisApiClient.ts`
-  2. `src/infrastructure/voice/browserVoiceAdapter.ts`
-  3. `src/application/hooks/useGenesisVoice.ts`
-- **NO** toques `src/domain/`, `HoloCore.tsx`, `TelemetryPanel.tsx`, `NeuralPanel.tsx`, `StatusHeader.tsx`, `CommandConsole.tsx`, `GenesisHudPage.tsx` ni `src/index.css`.
+- **REGLA DE DEPENDENCIA ESTRICTA:** `src/domain/` debe permanecer 100% TypeScript puro (sin `react`, `axios`, `window` ni `import.meta.env`).
+- **VERIFICACIÓN PREVIA DE CONTRATO:** Antes de escribir el cliente HTTP, inspecciona `C:\Users\carlos\Desktop\404-API-PY\GENESIS\GENESIS_BACKEND\app\presentation\api\schemas\memory.py` para alinear exactamente los nombres de campos del JSON (`id`, `category`, `key`, `content`/`value`, fechas) con el backend.
+- Crea o modifica **únicamente** estos archivos:
+  1. `src/domain/entities/memory.ts` (nuevo)
+  2. `src/infrastructure/http/genesisApiClient.ts`
+  3. `src/application/hooks/useGenesisMemory.ts` (nuevo)
+  4. `src/presentation/components/hud/MemoryDrawer.tsx` (nuevo)
+  5. `src/presentation/components/hud/StatusHeader.tsx`
+  6. `src/presentation/pages/GenesisHudPage.tsx`
+- **NO** toques `HoloCore.tsx`, `TelemetryPanel.tsx`, `NeuralPanel.tsx`, `CommandConsole.tsx`, `useGenesisVoice.ts` ni `src/index.css`.
 
 # TAREAS A IMPLEMENTAR
 
-1. **Soporte de Cancelación en `src/infrastructure/http/genesisApiClient.ts`**:
-   - Actualiza `synthesizeSpeech(text: string, voice?: string, signal?: AbortSignal): Promise<Blob>` para pasar `signal` a la petición `POST /voice/speak` de Axios.
-   - Permite detectar errores de cancelación (`axios.isCancel(err)` o `err.name === 'CanceledError'` / `'AbortError'`) sin reportarlos como fallos de voz en la interfaz.
+1. **Entidades de Dominio (`src/domain/entities/memory.ts` — nuevo)**:
+   - Define los tipos puros:
+     - `MemoryCategory`: `'identidad' | 'proyectos' | 'preferencias' | 'rutina' | 'general' | (string & {})`
+     - `MemoryFact`: `{ id: number | string; category: string; key: string; content: string; createdAt?: string; updatedAt?: string }`
+     - `MemoryFactInput`: `{ category: string; key: string; content: string }`
+     - `MemoryList`: `{ total: number; facts: MemoryFact[] }`
 
-2. **Reproducción Secuencial Limpia en `src/infrastructure/voice/browserVoiceAdapter.ts`**:
-   - Asegúrate de que `playAudioBlob(blob, callbacks)` resuelva su `Promise` **cuando el audio termine de reproducirse** (o se detenga limpiamente), liberando siempre `URL.revokeObjectURL(url)` tanto en `onended`, `onerror` como en `stopSpeaking()`.
-   - Mantén `speakFallback(text, callbacks)` funcionando como respaldo automático cuando el backend falle.
+2. **Cliente HTTP (`src/infrastructure/http/genesisApiClient.ts`)**:
+   - Agrega y exporta, respetando el esquema exacto leído en `memory.py`:
+     - `getMemoryFacts(category?: string): Promise<MemoryList>` → `GET /memory` (con `params: category ? { category } : undefined`).
+     - `saveMemoryFact(input: MemoryFactInput): Promise<MemoryFact>` → `POST /memory`.
+     - `deleteMemoryFact(factId: number | string): Promise<void>` → `DELETE /memory/${factId}`.
 
-3. **Divisor de Frases y Pipeline de Pre-carga en `src/application/hooks/useGenesisVoice.ts`**:
-   - Implementa una función pura `splitTextForSpeech(text: string): string[]` que:
-     - Limpie Markdown básico (`**`, `*`, backticks, encabezados `#`, enlaces `[texto](url)` dejando solo `texto`) para no enviar fragmentos vacíos.
-     - Divida el texto por fin de oración (`.`, `?`, `!`, saltos de línea) **sin partir abreviaturas ni horas/decimales comunes en español** (ej. `a. m.`, `p. m.`, `Dr.`, `Sr.`, `Sra.`, `etc.`, `18.0`, `v0.1.0`).
-     - Agrupe fragmentos excesivamente cortos (< 25 caracteres) con el siguiente si no es la primera frase, para no disparar peticiones HTTP innecesarias, pero manteniendo la **primera frase ágil y corta** para que el audio arranque lo antes posible.
-   - Implementa el **pipeline secuencial con pre-carga** dentro de `speak(text: string)`:
-     - Mantén un contador `playbackRunIdRef` y un `AbortController` ref (`abortControllerRef`).
-     - Al iniciar `speak(text)`:
-       1. Llama a `stopSpeaking()` (que aborta el `AbortController` previo, incrementa `playbackRunIdRef` y detiene cualquier audio en curso).
-       2. Crea un nuevo `AbortController` y captura `const runId = playbackRunIdRef.current`.
-       3. Divide el texto en `chunks = splitTextForSpeech(text)`. Si está vacío, retorna.
-       4. **Pre-carga inteligente:** inicia la promesa `synthesizeSpeech(chunks[0], selectedVoice, controller.signal)` de inmediato y, si existe `chunks[1]`, pre-carga también `chunks[1]` en paralelo (manteniendo siempre 1 frase adelantada en cola mientras se reproduce la actual).
-       5. Reproduce cada `Blob` en orden estricto (`0, 1, 2...`). Mantén `isSpeaking = true` de forma continua desde que arranca la primera frase hasta que termine la última (sin parpadear a `false` entre frases).
-       6. Antes y después de cada `await`, verifica `if (runId !== playbackRunIdRef.current || controller.signal.aborted) return;` para garantizar interrupción instantánea (*barge-in*) sin fugas ni solapamientos.
-       7. Si la síntesis de una frase falla por un error real (no por aborto/cancelación), dispara `speakFallback` con el texto restante (`chunks.slice(i).join(' ')`) para que GÉNESIS nunca se quede muda.
-   - Asegúrate de que `stopSpeaking()`, `toggleVoiceEnabled()` (al desactivar) y el cleanup del `useEffect` al desmontar aborten el `AbortController` activo y detengan el audio.
+3. **Hook Orquestador (`src/application/hooks/useGenesisMemory.ts` — nuevo)**:
+   - Maneja:
+     - `facts: MemoryFact[]`
+     - `total: number`
+     - `selectedCategory: string` (`'all'` por defecto)
+     - `isLoading: boolean`
+     - `isSaving: boolean`
+     - `deletingId: number | string | null`
+     - `memoryError: string | null`
+   - Al montar: carga la lista inicial con `getMemoryFacts()` (si falla, guarda mensaje limpio en `memoryError` sin romper el HUD).
+   - Expón acciones limpias:
+     - `refreshFacts(): Promise<void>`
+     - `saveFact(input: MemoryFactInput): Promise<boolean>` (hace `POST /memory` y actualiza/inserta el registro en estado manteniendo el orden sin necesidad de recargar toda la app)
+     - `removeFact(factId: number | string): Promise<boolean>` (hace `DELETE /memory/${factId}` y lo remueve del estado local)
+     - `setSelectedCategory(category: string): void`
+
+4. **Drawer Holográfico de Memoria (`src/presentation/components/hud/MemoryDrawer.tsx` — nuevo)**:
+   - Estética coherente con `CommandConsole.tsx`: panel flotante lateral (`.holo-glass-3d`, `w-full sm:w-[420px] lg:w-[460px]`, `h-[100dvh]`, `z-50`) con `AnimatePresence` y backdrop oscuro clicable (`z-40`).
+   - **Estructura interna:**
+     - **Cabecera:** Icono `Brain` (`lucide-react`), título `MEMORIA // PERFIL` en `font-display`, contador de recuerdos (`total`), botón discreto de refrescar (`RefreshCw`) y botón cerrar (`X`).
+     - **Formulario rápido de guardado/edición:**
+       - Selector de categoría (`identidad`, `proyectos`, `preferencias`, `rutina`, `general`).
+       - Input corto para `clave` (ej. `ciudad`, `proyecto_principal`, `stack`).
+       - Textarea compacto para el detalle/valor.
+       - Botón `Guardar recuerdo` (deshabilitado si faltan campos o `isSaving`). Si el usuario edita un recuerdo existente, al enviarlo con la misma clave el backend hace `upsert` automáticamente.
+     - **Filtros por categoría:** pills compactas (`Todas`, `Identidad`, `Proyectos`, `Preferencias`, `Rutina`, `General`).
+     - **Lista de recuerdos guardados (scroll interno limpio):**
+       - Cada tarjeta muestra badge de categoría con acento neón, clave en `font-mono-tech`, contenido claro, botón discreto de **Editar** (`Pencil`, precarga el formulario superior con ese recuerdo) y botón **Eliminar** (`Trash2`).
+       - Estado vacío claro si aún no hay recuerdos en la categoría seleccionada.
+
+5. **Botón en `StatusHeader.tsx` y Conexión Viva en `GenesisHudPage.tsx`**:
+   - En `StatusHeader.tsx`: agrega un botón minimalista `MEMORIA` (icono `Brain` + contador `memoryCount`) junto al botón `CONSOLA`, recibiendo `memoryCount`, `isMemoryOpen` y `onToggleMemory`.
+   - En `GenesisHudPage.tsx`:
+     - Conecta `useGenesisMemory()`.
+     - Agrega estado `isMemoryOpen` (`false` por defecto) mutuamente excluyente con `isConsoleOpen` (abrir Memoria cierra Consola y viceversa).
+     - **Sincronización automática con la voz:** cuando llegue un evento de telemetría de `save_memory_fact` o `delete_memory_fact` (o al abrir el drawer), llama a `refreshFacts()` para que cualquier dato que GÉNESIS guarde u olvide conversando aparezca reflejado al instante en el contador y en el panel.
+     - Renderiza `<MemoryDrawer />` dentro de `AnimatePresence` cuando `isMemoryOpen === true`.
 
 # VERIFICACIÓN OBLIGATORIA
-1. Ejecuta `npx tsc --noEmit && npm run build` y confirma 0 errores de TypeScript.
-2. Verifica que `src/domain/` sigue 100% intacto y puro.
-3. Confirma en `useGenesisVoice.ts` y `genesisApiClient.ts` el uso de `AbortController` / `AbortSignal`, `playbackRunIdRef` y la limpieza de `URL.revokeObjectURL` en `browserVoiceAdapter.ts`.
-4. Entrégame un reporte breve con los archivos modificados y el resultado del build.
+1. Confirma que los campos enviados y leídos en `genesisApiClient.ts` coinciden exactamente con `GENESIS_BACKEND/app/presentation/api/schemas/memory.py`.
+2. Ejecuta `npx tsc --noEmit && npm run build` y confirma 0 errores de TypeScript.
+3. Verifica que `src/domain/` sigue 100% puro (0 imports de `react`, `axios`, `window` ni `import.meta.env`).
+4. Entrégame un reporte breve con los archivos creados/modificados y el resultado del build.

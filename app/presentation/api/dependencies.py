@@ -2,6 +2,7 @@ from fastapi import Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.application.use_cases.get_session_history import GetSessionHistoryUseCase
+from app.application.use_cases.manage_memory import ManageMemoryUseCase
 from app.application.use_cases.process_chat import ProcessChatUseCase
 from app.application.use_cases.synthesize_speech import SynthesizeSpeechUseCase
 from app.domain.ports.llm import LLMProviderPort
@@ -82,3 +83,9 @@ def get_synthesize_speech_use_case(
     tts_provider: TTSProviderPort = Depends(get_tts_provider),
 ) -> SynthesizeSpeechUseCase:
     return SynthesizeSpeechUseCase(tts_provider=tts_provider)
+
+
+def get_manage_memory_use_case(
+    memory_repo: MemoryRepositoryPort = Depends(get_memory_repository),
+) -> ManageMemoryUseCase:
+    return ManageMemoryUseCase(memory_repo=memory_repo)

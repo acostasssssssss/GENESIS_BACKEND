@@ -142,6 +142,18 @@ class SQLAlchemyMemoryRepository(MemoryRepositoryPort):
         result = await self._db.execute(stmt)
         return [_to_fact_entity(m) for m in result.scalars().all()]
 
+    async def list_facts(
+        self,
+        category: str | None = None,
+        limit: int = 100,
+    ) -> list[MemoryFactEntity]:
+        stmt = select(MemoryFactModel).where(MemoryFactModel.is_active.is_(True))
+        if category and category.strip():
+            stmt = stmt.where(MemoryFactModel.category == category.strip().lower())
+        stmt = stmt.order_by(desc(MemoryFactModel.updated_at), desc(MemoryFactModel.id)).limit(limit)
+        result = await self._db.execute(stmt)
+        return [_to_fact_entity(m) for m in result.scalars().all()]
+
     async def upsert_fact(
         self,
         category: str,
@@ -149,19 +161,19 @@ class SQLAlchemyMemoryRepository(MemoryRepositoryPort):
         content: str,
         importance: int = 3,
     ) -> MemoryFactEntity:
-        norm_category = category.strip().lower()
+        norm_category = category.strip().lower() or "general"
         norm_key = key.strip().lower()
         clamped_importance = max(1, min(5, int(importance)))
 
         stmt = select(MemoryFactModel).where(
-            MemoryFactModel.category == norm_category,
             MemoryFactModel.key == norm_key,
             MemoryFactModel.is_active.is_(True),
         )
         result = await self._db.execute(stmt)
-        existing = result.scalar_one_or_none()
+        existing = result.scalars().first()
 
         if existing is not None:
+            existing.category = norm_category
             existing.content = content.strip()
             existing.importance = clamped_importance
             existing.updated_at = datetime.now(timezone.utc)
@@ -179,3 +191,30 @@ class SQLAlchemyMemoryRepository(MemoryRepositoryPort):
         await self._db.commit()
         await self._db.refresh(model)
         return _to_fact_entity(model)
+
+    async def delete_fact_by_id(self, fact_id: int) -> bool:
+        stmt = select(MemoryFactModel).where(MemoryFactModel.id == fact_id)
+        result = await self._db.execute(stmt)
+        existing = result.scalar_one_or_none()
+        if existing is None:
+            return False
+        await self._db.delete(existing)
+        await self._db.commit()
+        return True
+
+    async def delete_fact_by_key(self, key: str) -> bool:
+        norm_key = key.strip().lower()
+        if not norm_key:
+            return False
+        stmt = select(MemoryFactModel).where(
+            MemoryFactModel.key == norm_key,
+            MemoryFactModel.is_active.is_(True),
+        )
+        result = await self._db.execute(stmt)
+        rows = list(result.scalars().all())
+        if not rows:
+            return False
+        for row in rows:
+            await self._db.delete(row)
+        await self._db.commit()
+        return True
