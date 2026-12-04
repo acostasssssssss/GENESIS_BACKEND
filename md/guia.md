@@ -78,6 +78,8 @@ Construir el puente MCP (Model Context Protocol) en app/infrastructure/mcp/ para
 
 Lote 9.1 (Backend: Modo Híbrido + Búsqueda Web Asíncrona)
 
+Lote 9.2 (Backend: Puente MCP Genérico + Adaptador al SkillRegistry)
+
 ![alt text](image.png)
 
 

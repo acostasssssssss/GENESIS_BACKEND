@@ -344,11 +344,37 @@ class OpenAICompatibleLLMAdapter(LLMProviderPort):
                         }
                     )
 
-        return LLMReply(
-            text=(
-                "Se alcanzó el límite máximo de ejecución de herramientas "
-                "antes de generar una respuesta final."
-            ),
-            model=active_model,
-            tools_used=traces,
-        )
+            # Cierre limpio anti-bucle: sintetizar respuesta natural sin herramientas
+            openai_messages.append(
+                {
+                    "role": "system",
+                    "content": (
+                        "Ya no puedes llamar más herramientas en este turno. "
+                        "Responde ahora de forma natural, breve y honesta usando la información obtenida."
+                    ),
+                }
+            )
+            ordered_candidates = [active_model] + [
+                m for m in candidates if m != active_model
+            ]
+            final_data, used_model = await self._post_with_fallback(
+                client=client,
+                openai_messages=openai_messages,
+                openai_tools=None,
+                candidates=ordered_candidates,
+            )
+            active_model = used_model
+            final_choices = final_data.get("choices") or []
+            final_msg = final_choices[0].get("message") if final_choices else {}
+            final_text = strip_thinking_blocks(str((final_msg or {}).get("content") or ""))
+            if not final_text:
+                final_text = (
+                    "No logré encontrar el dato exacto en este momento, "
+                    "¿quieres que intentemos buscarlo de otra forma?"
+                )
+
+            return LLMReply(
+                text=final_text,
+                model=active_model,
+                tools_used=traces,
+            )
