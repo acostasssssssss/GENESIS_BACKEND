@@ -8,13 +8,13 @@ from app.application.dto.chat_dto import ProcessChatInput
 from app.application.use_cases.process_chat import ProcessChatUseCase
 from app.domain.entities.events import AgentEvent, AgentStatus
 from app.domain.exceptions import LLMConfigurationError, LLMProviderError
-from app.infrastructure.llm.gemini_adapter import gemini_adapter
 from app.infrastructure.persistence.sqlalchemy.database import get_session_factory
 from app.infrastructure.persistence.sqlalchemy.repositories import (
     SQLAlchemyConversationRepository,
     SQLAlchemyMemoryRepository,
 )
 from app.infrastructure.skills import default_skill_registry
+from app.presentation.api.dependencies import get_llm_provider
 from app.presentation.api.schemas.ws_events import WsClientMessage, WsServerEvent
 
 logger = logging.getLogger(__name__)
@@ -26,7 +26,7 @@ def _build_ws_use_case(db) -> ProcessChatUseCase:
     return ProcessChatUseCase(
         conversation_repo=SQLAlchemyConversationRepository(db),
         memory_repo=SQLAlchemyMemoryRepository(db),
-        llm_provider=gemini_adapter,
+        llm_provider=get_llm_provider(),
         skill_registry=default_skill_registry,
     )
 

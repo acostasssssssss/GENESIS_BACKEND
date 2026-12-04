@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 from typing import Any
 
 import httpx
@@ -20,6 +21,12 @@ logger = logging.getLogger(__name__)
 
 RETRYABLE_HTTP_STATUS = {429, 500, 502, 503, 504}
 AUTH_HTTP_STATUS = {401, 403}
+
+
+def strip_thinking_blocks(text: str) -> str:
+    """Elimina bloques <think>...</think> de modelos de razonamiento."""
+    cleaned = re.sub(r"<think>[\s\S]*?</think>", "", text, flags=re.IGNORECASE)
+    return cleaned.strip()
 
 
 class OpenAICompatibleLLMAdapter(LLMProviderPort):
@@ -276,7 +283,8 @@ class OpenAICompatibleLLMAdapter(LLMProviderPort):
                 tool_calls = assistant_msg.get("tool_calls") or []
 
                 if not tool_calls or tool_executor is None:
-                    text = str(assistant_msg.get("content") or "").strip()
+                    raw_text = str(assistant_msg.get("content") or "")
+                    text = strip_thinking_blocks(raw_text)
                     if not text:
                         raise LLMProviderError(
                             f"{self._provider_name} devolvió una respuesta vacía."

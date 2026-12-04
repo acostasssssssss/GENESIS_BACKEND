@@ -65,6 +65,8 @@ Lote 7.2 (siguiente paso — Frontend):
 Cola de audio por frases (pipelined TTS) en useGenesisVoice para que empiece a hablar mucho antes.
 
 Prompt para el Lote 8.3 (Backend: Motor Groq / OpenAI-Compatible + Respaldo Automático en Gemini)
+
+Micro-lote 8.3B (Conectar WebSocket a Groq + Verificar IDs exactos en tu cuenta)
 ------------------------------------------------------------------------------------------
 
 Esta segunda dirección se acerca mucho más a lo que describes: GÉNESIS como una presencia holográfica, no como un software tradicional.
