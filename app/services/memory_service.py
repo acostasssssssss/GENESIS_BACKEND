@@ -85,3 +85,41 @@ class MemoryService:
         )
         result = await self.db.execute(stmt)
         return list(result.scalars().all())
+
+    async def upsert_fact(
+        self,
+        category: str,
+        key: str,
+        content: str,
+        importance: int = 3,
+    ) -> MemoryFact:
+        norm_category = category.strip().lower()
+        norm_key = key.strip().lower()
+        clamped_importance = max(1, min(5, int(importance)))
+
+        stmt = select(MemoryFact).where(
+            MemoryFact.category == norm_category,
+            MemoryFact.key == norm_key,
+            MemoryFact.is_active.is_(True),
+        )
+        result = await self.db.execute(stmt)
+        existing = result.scalar_one_or_none()
+
+        if existing is not None:
+            existing.content = content.strip()
+            existing.importance = clamped_importance
+            existing.updated_at = datetime.now(timezone.utc)
+            fact = existing
+        else:
+            fact = MemoryFact(
+                category=norm_category,
+                key=norm_key,
+                content=content.strip(),
+                importance=clamped_importance,
+                is_active=True,
+            )
+            self.db.add(fact)
+
+        await self.db.commit()
+        await self.db.refresh(fact)
+        return fact

@@ -1,63 +1,67 @@
 # ROL Y CONTEXTO
-Actúa como un Ingeniero Backend Senior en Python, FastAPI, SQLAlchemy Async e Integración de LLMs (`google-genai`). Seguimos construyendo **GÉNESIS** en:
+Actúa como un Ingeniero Backend Senior en Python, FastAPI y Sistemas Agénticos. Seguimos construyendo **GÉNESIS** en:
 `C:\Users\carlos\Desktop\404-API-PY\GENESIS\GENESIS_BACKEND`
 
-Los Lotes 1.1, 1.2 y 1.3 están completos y la base de datos en Neon ya tiene las tablas `conversation_sessions`, `messages` y `memory_facts`. Ahora ejecutaremos el **Lote 1.4: Servicio de Memoria, Orquestador y Chat con Persistencia**.
+La Fase 1 (Configuración, Gemini, Neon Async, Alembic y Chat Persistente) ya está completada y verificada. Ahora iniciamos la **Fase 2 — Lote 2.1: Arquitectura Modular de Skills y Primeras 2 Habilidades**.
 
 # REGLA ESTRICTA DE ALCANCE
 - **NO** instales nuevas dependencias en este lote.
-- Modifica **únicamente** estos 5 archivos:
-  1. `app/services/memory_service.py`
-  2. `app/services/gemini_service.py`
-  3. `app/services/orchestrator.py`
-  4. `app/schemas/chat.py`
-  5. `app/routers/chat.py`
-- **NO** implementes todavía skills/function calling, WebSockets ni Telegram (irán en la Fase 2 y 3).
+- Modifica o crea **únicamente** estos 6 archivos:
+  1. `app/services/memory_service.py` (solo para agregar el método `upsert_fact`)
+  2. `app/skills/base.py`
+  3. `app/skills/system_info.py`
+  4. `app/skills/memory_skill.py` (archivo nuevo)
+  5. `app/skills/registry.py`
+  6. `app/skills/__init__.py`
+- **NO** toques todavía `gemini_service.py`, `orchestrator.py` ni `chat.py` (la integración con Function Calling irá en el Lote 2.2).
 
 # TAREAS A IMPLEMENTAR
 
 1. **`app/services/memory_service.py`**:
-   Crea una clase `MemoryService` que reciba `db: AsyncSession` e implemente métodos asíncronos limpios:
-   - `get_or_create_session(session_id: str | None, channel: str = "api") -> ConversationSession`:
-     - Si viene `session_id` y existe en BD, la devuelve.
-     - Si viene `session_id` y no existe (o es `None`), crea una nueva `ConversationSession` (usando ese ID o generando un UUID4 string) y hace `flush`/`commit`.
-   - `save_message(session_id: str, role: str, content: str, model: str | None = None) -> Message`:
-     - Inserta el mensaje en `messages`, actualiza `updated_at` de la sesión y guarda.
-   - `get_recent_messages(session_id: str, limit: int = 20) -> list[Message]`:
-     - Devuelve los últimos `limit` mensajes de la sesión ordenados cronológicamente (del más antiguo al más reciente).
-   - `get_active_facts(limit: int = 20) -> list[MemoryFact]`:
-     - Devuelve los hechos activos (`is_active == True`) ordenados por `importance` descendente y `updated_at` descendente.
+   - Agrega el método asíncrono `upsert_fact(category: str, key: str, content: str, importance: int = 3) -> MemoryFact`:
+     - Normaliza `category` y `key` (strip y lowercase) y limita `importance` al rango `1..5`.
+     - Si ya existe un `MemoryFact` activo con esa misma combinación `(category, key)`, actualiza `content`, `importance` y `updated_at`.
+     - Si no existe, crea uno nuevo con `is_active=True`.
+     - Hace `commit` y `refresh` devolviendo el registro guardado.
 
-2. **`app/services/gemini_service.py`**:
-   - Actualiza `generate_reply` para aceptar:
-     - `messages: list[dict[str, str]]` (historial completo incluyendo el último mensaje del usuario, donde cada item tiene `role` y `content`).
-     - `memory_context: str | None = None` (bloque opcional con hechos de memoria a largo plazo que se anexa a `GENESIS_SYSTEM_PROMPT`).
-   - **Importante para `google-genai`**: mapea correctamente los roles al construir `types.Content`:
-     - `"user"` → `"user"`
-     - `"assistant"` → `"model"`
-     - Usa `types.Part.from_text(text=msg["content"])`.
-   - Mantén el mismo manejo seguro de errores (`RuntimeError` si falta API key y `GeminiAPIError` si falla la API).
+2. **`app/skills/base.py`**:
+   - Define un dataclass `SkillContext` con: `db: AsyncSession`, `session_id: str`, `channel: str = "api"`.
+   - Define una clase abstracta `BaseSkill(ABC)` con:
+     - Atributos/propiedades requeridos: `name: str`, `description: str`, `parameters_schema: dict[str, Any]` (JSON Schema estándar con `type: "object"`, `properties` y `required`).
+     - Método `to_gemini_declaration() -> types.FunctionDeclaration` (usando `google.genai.types`) que construya la declaración compatible con `google-genai` a partir de `name`, `description` y `parameters_schema`.
+     - Método abstracto `async def execute(self, context: SkillContext, **kwargs: Any) -> dict[str, Any]`.
 
-3. **`app/services/orchestrator.py`**:
-   - Crea una clase `GenesisOrchestrator` que coordine `MemoryService` y `GeminiService`.
-   - Implementa `async def handle_chat(db: AsyncSession, message: str, session_id: str | None = None, channel: str = "api") -> dict`:
-     1. Obtiene o crea la sesión en Neon.
-     2. Recupera los últimos mensajes de la sesión y los `MemoryFact` activos (formateándolos en un bloque de texto claro para el contexto del sistema si existen).
-     3. Guarda el mensaje del usuario (`role="user"`).
-     4. Construye la lista de historial + mensaje actual y llama a `GeminiService.generate_reply(...)`.
-     5. Guarda la respuesta de Génesis (`role="assistant"`, `model=settings.GEMINI_MODEL`).
-     6. Devuelve `{"reply": reply, "model": settings.GEMINI_MODEL, "session_id": session.id}`.
+3. **`app/skills/system_info.py`**:
+   - Implementa `SystemInfoSkill(BaseSkill)`:
+     - `name = "get_system_info"`
+     - `description`: explica a Gemini que esta herramienta devuelve la fecha y hora actual (en zona horaria Colombia UTC-5 y en UTC) y el estado/versión del núcleo GÉNESIS.
+     - `parameters_schema`: sin parámetros obligatorios (`{"type": "object", "properties": {}, "required": []}`).
+     - `execute`: devuelve un dict con `service`, `version`, `environment`, `utc_time`, `local_time_colombia` (usando `timezone(timedelta(hours=-5))`) y `status: "online"`.
 
-4. **`app/schemas/chat.py`**:
-   - Agrega `channel: str = "api"` opcional en `ChatRequest`.
-   - Agrega `MessageItem` (`id`, `role`, `content`, `model`, `created_at`) y `SessionHistoryResponse` (`session_id`, `channel`, `messages: list[MessageItem]`) con `ConfigDict(from_attributes=True)`.
+4. **`app/skills/memory_skill.py`**:
+   - Implementa `SaveMemoryFactSkill(BaseSkill)`:
+     - `name = "save_memory_fact"`
+     - `description`: explica a Gemini que debe usar esta herramienta cuando el usuario pida recordar un dato importante, preferencia, regla o información clave sobre sus proyectos para sesiones futuras.
+     - `parameters_schema`:
+       - `category` (string, enum `["profile", "project", "preference", "rule", "general"]`)
+       - `key` (string, identificador corto tipo slug, ej. `"proyecto_principal"`)
+       - `content` (string, el hecho concreto a recordar)
+       - `importance` (integer, 1 a 5, opcional)
+       - `required`: `["category", "key", "content"]`
+     - `execute`: usa `MemoryService(context.db).upsert_fact(...)` y devuelve un dict confirmando `saved: True`, `id`, `category`, `key` y `content`.
 
-5. **`app/routers/chat.py`**:
-   - Actualiza `POST /chat` para inyectar `db: AsyncSession = Depends(get_db)` y delegar la ejecución a `GenesisOrchestrator`.
-   - Agrega `GET /chat/sessions/{session_id}/history` para consultar el historial guardado de una sesión (devuelve HTTP `404` si la sesión no existe).
+5. **`app/skills/registry.py` y `app/skills/__init__.py`**:
+   - Crea `SkillRegistry` con métodos:
+     - `register(skill: BaseSkill)` (evita duplicados de nombre).
+     - `get(name: str) -> BaseSkill | None`
+     - `list_names() -> list[str]`
+     - `get_gemini_tools() -> list[types.Tool]` (devuelve `[types.Tool(function_declarations=[...])]` si hay skills registradas, o `[]`).
+     - `async def execute(name: str, context: SkillContext, arguments: dict[str, Any]) -> dict[str, Any]` (si no existe la skill, devuelve `{"error": f"Skill '{name}' no encontrada"}` sin crashear).
+   - Crea una función `build_default_registry() -> SkillRegistry` que registre `SystemInfoSkill` y `SaveMemoryFactSkill`, y expón `default_skill_registry` desde `app/skills/__init__.py`.
 
 # VERIFICACIÓN OBLIGATORIA
-1. Verifica que `app.main:app` importa sin errores en el `venv`.
-2. Confirma que `POST /chat` y `GET /chat/sessions/{session_id}/history` están registradas en OpenAPI.
-3. Si `.env` ya tiene `DATABASE_URL` y `GEMINI_API_KEY` válidas, realiza una prueba rápida de flujo (o prueba unitaria controlada con mocks si prefieres no consumir cuota) validando el mapeo de roles `"assistant" -> "model"` y la construcción de `types.Content`.
-4. Entrégame un reporte breve con los archivos modificados y el resultado de las validaciones.
+1. Verifica en el `venv` que `app.main:app` y `app.skills` importan sin errores.
+2. Verifica que `default_skill_registry.list_names()` devuelve `['get_system_info', 'save_memory_fact']`.
+3. Verifica que `default_skill_registry.get_gemini_tools()` construye correctamente los objetos `types.Tool` / `types.FunctionDeclaration` de `google-genai` sin errores de validación.
+4. Ejecuta una prueba directa de `SystemInfoSkill().execute(...)` (con un `SkillContext` simulado) para confirmar que devuelve la hora de Colombia y el estado del núcleo.
+5. Entrégame un reporte breve con los archivos modificados/creados y el resultado exacto de las verificaciones.

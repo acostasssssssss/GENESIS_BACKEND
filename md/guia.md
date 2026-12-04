@@ -6,17 +6,10 @@ Lote 1.2: Conexión con Gemini, personalidad de Génesis (prompts.py) y primer e
 
 Lote 1.3: Base de datos Neon PostgreSQL, Alembic y guardado de conversaciones/memoria.
 
+Lote 2.1 (este paso): Creamos la arquitectura plug-and-play de skills y sus primeras 2 habilidades reales:
 
-# Recommended for most uses
-DATABASE_URL=postgresql://neondb_owner:npg_pCrOTxsa2v9g@ep-late-art-bc2xfbos-pooler.c-16.us-east-1.aws.neon.tech/neondb?channel_binding=require&sslmode=require
+get_system_info: permite a Génesis consultar la fecha/hora real (Colombia UTC-5 y UTC) y el estado del sistema.
 
-# For uses requiring a connection without pgbouncer
-DATABASE_URL_UNPOOLED=postgresql://neondb_owner:npg_pCrOTxsa2v9g@ep-late-art-bc2xfbos.c-16.us-east-1.aws.neon.tech/neondb?sslmode=require
+save_memory_fact: permite a Génesis guardar recuerdos permanentes en tu tabla memory_facts cuando le digas algo como "recuerda que..." o "anota esto sobre mi proyecto".
 
-# Parameters for constructing your own connection string
-PGHOST=ep-late-art-bc2xfbos-pooler.c-16.us-east-1.aws.neon.tech
-PGHOST_UNPOOLED=ep-late-art-bc2xfbos.c-16.us-east-1.aws.neon.tech
-PGUSER=neondb_owner
-PGDATABASE=neondb
-PGPASSWORD=npg_pCrOTxsa2v9g
-
+Lote 2.2 (siguiente): Conectamos el registro de skills con Function Calling de Gemini y el orquestador para que Génesis decida solo cuándo usar cada herramienta.
