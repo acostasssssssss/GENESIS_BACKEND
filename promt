@@ -1,52 +1,55 @@
 # ROL Y CONTEXTO
-Actúa como un Arquitecto Backend Senior especialista en Python 3.12, FastAPI, Clean Architecture y seguridad de sistemas operativos en:
+Actúa como un Arquitecto Backend Senior especialista en Python 3.12, FastAPI, Clean Architecture y seguridad de sistemas de archivos en:
 `C:\Users\carlos\Desktop\404-API-PY\GENESIS\GENESIS_BACKEND`
 
-Ejecutaremos la **Fase 10 — Lote 10.2A: Control Local Seguro del PC (Lanzador de Apps con Whitelist + Apertura Segura de URLs)**.
+Ejecutaremos la **Fase 10 — Lote 10.2B: Gestor Seguro de Archivos en Sandbox (`list_sandbox_directory` + `create_sandbox_item`)**.
 
 # REGLA ESTRICTA DE ALCANCE
-- **NO** instales nuevas dependencias de Python (usa únicamente la librería estándar: `subprocess`, `shutil`, `webbrowser`, `urllib.parse`, `os`, `sys`).
-- **REGLA DE DEPENDENCIA ESTRICTA:** `app/domain/` y `app/application/` deben permanecer libres de imports externos.
-- Inspecciona primero cómo se lee `GENESIS_MODE` en la configuración y cómo se registran las skills nativas (como `web_search` y `get_system_info`) en `SkillRegistry` / `lifespan`.
+- **NO** instales nuevas dependencias de Python (usa únicamente librería estándar: `pathlib`, `os`, `tempfile`, `unittest`).
+- **REGLA DE DEPENDENCIA ESTRICTA:** `app/domain/` y `app/application/` deben permanecer con **0 imports externos**.
 - Crea o modifica **únicamente**:
-  1. `app/infrastructure/skills/local_pc_skills.py` (nuevo: contiene `APP_WHITELIST`, `OpenApplicationSkill` y `OpenUrlSkill`).
-  2. El archivo donde se registran las skills nativas al iniciar la app (para registrar estas dos skills **únicamente** cuando `GENESIS_MODE == "local"`).
-  3. Un archivo de tests unitarios en `tests/test_local_pc_skills.py`.
-- **NO** toques `alembic/`, modelos ORM, `mcp/`, `prompts.py`, `ws.py`, `telegram.py` ni adaptadores LLM.
+  1. `app/infrastructure/skills/sandbox_fs_skills.py` (nuevo).
+  2. `app/infrastructure/skills/registry.py` y `app/infrastructure/skills/__init__.py` (para registrar las dos skills únicamente cuando `GENESIS_MODE == "local"`).
+  3. `tests/test_sandbox_fs_skills.py` (nuevo).
+- **NO** toques `alembic/`, modelos ORM, `mcp/`, `prompts.py`, `ws.py`, `telegram.py`, `local_pc_skills.py` ni adaptadores LLM.
 
 # TAREAS A IMPLEMENTAR
 
-1. **Whitelist de Aplicaciones para Windows (`APP_WHITELIST` en `local_pc_skills.py`)**:
-   - Define un diccionario explícito de alias seguros en minúsculas (con sinónimos comunes mapeados al mismo alias) para Windows:
-     - `vscode` (sinónimos: `code`, `visual studio code`) → resuelve `code` / `code.cmd` con `shutil.which`.
-     - `chrome` (sinónimos: `google chrome`) → resuelve `chrome` o rutas estándar de instalación en `Program Files` / `Program Files (x86)` / `LocalAppData`.
-     - `edge` (sinónimos: `microsoft edge`) → resuelve `msedge`.
-     - `terminal` (sinónimos: `powershell`, `consola`, `wt`) → resuelve `wt` (Windows Terminal) o `powershell.exe`.
-     - `explorador` (sinónimos: `explorer`, `archivos`) → `explorer.exe`.
-     - `calculadora` (sinónimos: `calc`) → `calc.exe`.
-     - `bloc` (sinónimos: `notepad`, `bloc de notas`) → `notepad.exe`.
-     - `spotify` → resuelve ejecutable en `AppData\Roaming\Spotify\Spotify.exe` o `shutil.which("spotify")`.
+1. **Política de Sandbox (`app/infrastructure/skills/sandbox_fs_skills.py`)**:
+   - Define `get_allowed_sandbox_roots() -> list[Path]`:
+     - Por defecto incluye `Path.home() / "Desktop"` y `Path.home() / "Documents"` (si existen).
+     - Si existe la variable de entorno `GENESIS_SANDBOX_DIRS` (rutas separadas por `;` en Windows o `,`), agrega también esas rutas resueltas.
+   - Define un validador estricto `resolve_safe_path(raw_path: str, allowed_roots: list[Path]) -> Path`:
+     - Soporta alias amigables al inicio de la ruta como `desktop/...`, `escritorio/...`, `documents/...`, `documentos/...` o rutas absolutas.
+     - Resuelve la ruta real con `.resolve()` y valida con `.is_relative_to(root)` que pertenezca estrictamente a una de las raíces permitidas (bloqueando path traversal `../` y symlinks fuera del sandbox).
+     - Bloquea cualquier componente de ruta sensible (case-insensitive): `.env`, `secrets`, `.git`, `.ssh`, o archivos que terminen en `.keys.json` o `credentials.json`.
+   - Define `ALLOWED_TEXT_EXTENSIONS = {".txt", ".md", ".json", ".csv", ".log"}` para la creación de archivos (rechaza explícitamente ejecutables o scripts como `.exe`, `.bat`, `.cmd`, `.ps1`, `.vbs`, `.sh`).
 
-2. **Skill `open_application`**:
-   - Parámetro: `app_name: str` (descripción clara listando los alias permitidos para que el LLM sepa exactamente qué puede abrir).
-   - Normaliza `app_name` (minúsculas y `.strip()`).
-   - Si no está en la whitelist, devuelve un mensaje claro de rechazo por seguridad indicando las apps autorizadas.
-   - Si está autorizada, lanza el proceso de forma no bloqueante usando `subprocess.Popen([executable], shell=False)` (NUNCA `shell=True`) y devuelve confirmación corta apta para voz.
-   - Si el ejecutable no está instalado en el equipo, devuelve un mensaje amable sin lanzar excepciones no controladas.
+2. **Skill `list_sandbox_directory`**:
+   - Parámetro: `path: str` (ej. `"escritorio"`, `"documentos"`, `"escritorio/Proyectos"`).
+   - Valida con `resolve_safe_path`. Si es inválida o no existe, devuelve mensaje amable de rechazo/error sin lanzar excepciones no controladas.
+   - Lista carpetas primero y luego archivos, limitado a máximo **25 elementos** (indicando si hay más) para no saturar el presupuesto de tokens de Groq.
 
-3. **Skill `open_url`**:
-   - Parámetro: `url: str` (URL completa a abrir en el navegador predeterminado).
-   - Valida con `urllib.parse.urlparse(url)` que `scheme` sea estrictamente `"http"` o `"https"` y que exista `netloc`. Rechaza cualquier otro esquema (`file`, `javascript`, `cmd`, etc.).
-   - Abre la URL con `webbrowser.open(url)` y devuelve confirmación breve.
+3. **Skill `create_sandbox_item`**:
+   - Parámetros:
+     - `path: str` (ruta destino dentro del sandbox, ej. `"escritorio/Notas_Genesis.txt"` o `"escritorio/Proyectos"`).
+     - `item_type: str` (`"folder"` o `"file"`).
+     - `content: str = ""` (contenido de texto cuando `item_type == "file"`, limitado a 10,000 caracteres).
+   - Si `item_type == "folder"`: crea la carpeta con `mkdir(parents=True, exist_ok=True)`.
+   - Si `item_type == "file"`:
+     - Verifica que la extensión esté en `ALLOWED_TEXT_EXTENSIONS` (si no tiene extensión, sugiere o rechaza claramente).
+     - **Protección contra sobrescritura:** Si el archivo ya existe, **NO** lo sobrescribe; devuelve un mensaje claro indicando que ya existe.
+     - Crea carpetas padre si faltan (siempre dentro del sandbox) y escribe en UTF-8.
+   - Devuelve confirmación corta apta para voz.
 
-4. **Registro Condicional por `GENESIS_MODE`**:
-   - Registra `open_application` y `open_url` en `SkillRegistry` **solo** si `GENESIS_MODE == "local"`.
-   - Deja un `logger.info` claro al arranque indicando si las skills de control local del PC fueron activadas o omitidas por modo nube.
+4. **Registro Condicional (`registry.py` / `__init__.py`)**:
+   - Registra `list_sandbox_directory` y `create_sandbox_item` junto a las skills locales **únicamente** cuando `GENESIS_MODE == "local"`.
 
 # VERIFICACIÓN OBLIGATORIA
 1. Ejecuta el chequeo AST de pureza confirmando **0 imports prohibidos** en `app/domain/` y `app/application/`.
-2. Ejecuta `pytest tests/test_local_pc_skills.py` (mockeando `subprocess.Popen` y `webbrowser.open` para no abrir ventanas reales durante los tests) verificando:
-   - Apps en whitelist se resuelven y llaman con `shell=False`.
-   - Apps fuera de whitelist (ej. `cmd`, `regedit`, `rm -rf`) son rechazadas.
-   - URLs `https://` válidas pasan; `file:///C:/Windows` o `javascript:alert(1)` son rechazadas.
-3. Entrégame un reporte breve con los archivos tocados y el resultado de los tests.
+2. Ejecuta los tests unitarios en `tests/test_sandbox_fs_skills.py` (usando `tempfile.TemporaryDirectory()` como raíz de prueba para no tocar el Desktop/Documents real) verificando:
+   - Listar y crear carpetas/archivos `.txt` y `.md` dentro del sandbox funciona correctamente.
+   - Path traversal (`../`), rutas fuera del sandbox (`C:\Windows`), archivos sensibles (`.env`, `secrets/gcp-oauth.keys.json`) y extensiones peligrosas (`.bat`, `.ps1`, `.exe`) son rechazados.
+   - Intentar crear un archivo que ya existe NO lo sobrescribe.
+   - Registro condicional por `GENESIS_MODE` (`local` vs `cloud`).
+3. Entrégame un reporte breve con los archivos creados/modificados y el resultado de las verificaciones.

@@ -18,6 +18,10 @@ from app.infrastructure.skills.memory_skill import (
     DeleteMemoryFactSkill,
     SaveMemoryFactSkill,
 )
+from app.infrastructure.skills.sandbox_fs_skills import (
+    CreateSandboxItemSkill,
+    ListSandboxDirectorySkill,
+)
 from app.infrastructure.skills.system_info_skill import SystemInfoSkill
 from app.infrastructure.skills.web_search_skill import WebSearchSkill
 
@@ -78,8 +82,11 @@ def build_default_registry(genesis_mode: str | None = None) -> SkillRegistry:
     if mode == "local":
         registry.register(OpenApplicationSkill())
         registry.register(OpenUrlSkill())
+        registry.register(ListSandboxDirectorySkill())
+        registry.register(CreateSandboxItemSkill())
         logger.info(
-            "Skills de control local del PC activadas (GENESIS_MODE=local): open_application, open_url."
+            "Skills de control local del PC activadas (GENESIS_MODE=local): "
+            "open_application, open_url, list_sandbox_directory, create_sandbox_item."
         )
     else:
         logger.info(
