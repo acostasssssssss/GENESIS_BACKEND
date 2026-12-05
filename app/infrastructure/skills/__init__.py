@@ -1,3 +1,7 @@
+from app.infrastructure.skills.local_pc_skills import (
+    OpenApplicationSkill,
+    OpenUrlSkill,
+)
 from app.infrastructure.skills.memory_skill import (
     DeleteMemoryFactSkill,
     SaveMemoryFactSkill,
@@ -14,6 +18,8 @@ __all__ = [
     "SaveMemoryFactSkill",
     "DeleteMemoryFactSkill",
     "WebSearchSkill",
+    "OpenApplicationSkill",
+    "OpenUrlSkill",
     "build_default_registry",
     "default_skill_registry",
 ]

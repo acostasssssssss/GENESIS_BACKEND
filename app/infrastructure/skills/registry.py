@@ -1,3 +1,4 @@
+import logging
 from typing import Any
 
 from google.genai import types
@@ -8,12 +9,19 @@ from app.domain.ports.skills import (
     SkillDefinition,
     SkillRegistryPort,
 )
+from app.infrastructure.config.settings import settings
+from app.infrastructure.skills.local_pc_skills import (
+    OpenApplicationSkill,
+    OpenUrlSkill,
+)
 from app.infrastructure.skills.memory_skill import (
     DeleteMemoryFactSkill,
     SaveMemoryFactSkill,
 )
 from app.infrastructure.skills.system_info_skill import SystemInfoSkill
 from app.infrastructure.skills.web_search_skill import WebSearchSkill
+
+logger = logging.getLogger(__name__)
 
 
 class SkillRegistry(SkillRegistryPort):
@@ -59,10 +67,24 @@ class SkillRegistry(SkillRegistryPort):
         return await skill.execute(context, **(arguments or {}))
 
 
-def build_default_registry() -> SkillRegistry:
+def build_default_registry(genesis_mode: str | None = None) -> SkillRegistry:
     registry = SkillRegistry()
     registry.register(SystemInfoSkill())
     registry.register(SaveMemoryFactSkill())
     registry.register(DeleteMemoryFactSkill())
     registry.register(WebSearchSkill())
+
+    mode = (genesis_mode or settings.genesis_mode).strip().lower()
+    if mode == "local":
+        registry.register(OpenApplicationSkill())
+        registry.register(OpenUrlSkill())
+        logger.info(
+            "Skills de control local del PC activadas (GENESIS_MODE=local): open_application, open_url."
+        )
+    else:
+        logger.info(
+            "Skills de control local del PC omitidas por modo nube (GENESIS_MODE=%s).",
+            mode,
+        )
+
     return registry

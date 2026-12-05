@@ -1,50 +1,52 @@
 # ROL Y CONTEXTO
-Actúa como un Arquitecto Backend Senior especialista en Python 3.12, FastAPI, Clean Architecture y seguridad en servidores MCP.
-
-Seguimos construyendo **GÉNESIS** en:
+Actúa como un Arquitecto Backend Senior especialista en Python 3.12, FastAPI, Clean Architecture y seguridad de sistemas operativos en:
 `C:\Users\carlos\Desktop\404-API-PY\GENESIS\GENESIS_BACKEND`
 
-El Lote 9.2 (Puente MCP Genérico) está completado y el usuario ya guardó sus credenciales OAuth2 en `secrets/gcp-oauth.keys.json`. Ahora ejecutaremos la **Fase 9 — Lote 9.3: Blindaje de Herramientas MCP (`allowed_tools`/`blocked_tools`) + Configuración Segura de Gmail MCP**.
+Ejecutaremos la **Fase 10 — Lote 10.2A: Control Local Seguro del PC (Lanzador de Apps con Whitelist + Apertura Segura de URLs)**.
 
 # REGLA ESTRICTA DE ALCANCE
-- **NO** instales nuevas dependencias de Python.
-- **REGLA DE DEPENDENCIA ESTRICTA:** `app/domain/` y `app/application/` deben permanecer 100% libres de imports externos.
-- Modifica o crea **únicamente** estos archivos:
-  1. `.gitignore`
-  2. `app/infrastructure/mcp/config.py`
-  3. `app/infrastructure/mcp/bridge.py`
-  4. `mcp_servers.example.json`
-  5. `mcp_servers.json` (nuevo, ignorado por Git, listo para el entorno local del usuario)
-  6. `app/infrastructure/config/prompts.py`
-- **NO** toques `alembic/`, modelos ORM, `voice.py`, `memory.py`, `ws.py`, `telegram.py` ni adaptadores LLM.
+- **NO** instales nuevas dependencias de Python (usa únicamente la librería estándar: `subprocess`, `shutil`, `webbrowser`, `urllib.parse`, `os`, `sys`).
+- **REGLA DE DEPENDENCIA ESTRICTA:** `app/domain/` y `app/application/` deben permanecer libres de imports externos.
+- Inspecciona primero cómo se lee `GENESIS_MODE` en la configuración y cómo se registran las skills nativas (como `web_search` y `get_system_info`) en `SkillRegistry` / `lifespan`.
+- Crea o modifica **únicamente**:
+  1. `app/infrastructure/skills/local_pc_skills.py` (nuevo: contiene `APP_WHITELIST`, `OpenApplicationSkill` y `OpenUrlSkill`).
+  2. El archivo donde se registran las skills nativas al iniciar la app (para registrar estas dos skills **únicamente** cuando `GENESIS_MODE == "local"`).
+  3. Un archivo de tests unitarios en `tests/test_local_pc_skills.py`.
+- **NO** toques `alembic/`, modelos ORM, `mcp/`, `prompts.py`, `ws.py`, `telegram.py` ni adaptadores LLM.
 
 # TAREAS A IMPLEMENTAR
 
-1. **Protección de Secretos (`.gitignore`)**:
-   - Agrega `secrets/` y `*.keys.json` a `.gitignore` para asegurar que nunca se suban credenciales ni tokens OAuth a Git.
+1. **Whitelist de Aplicaciones para Windows (`APP_WHITELIST` en `local_pc_skills.py`)**:
+   - Define un diccionario explícito de alias seguros en minúsculas (con sinónimos comunes mapeados al mismo alias) para Windows:
+     - `vscode` (sinónimos: `code`, `visual studio code`) → resuelve `code` / `code.cmd` con `shutil.which`.
+     - `chrome` (sinónimos: `google chrome`) → resuelve `chrome` o rutas estándar de instalación en `Program Files` / `Program Files (x86)` / `LocalAppData`.
+     - `edge` (sinónimos: `microsoft edge`) → resuelve `msedge`.
+     - `terminal` (sinónimos: `powershell`, `consola`, `wt`) → resuelve `wt` (Windows Terminal) o `powershell.exe`.
+     - `explorador` (sinónimos: `explorer`, `archivos`) → `explorer.exe`.
+     - `calculadora` (sinónimos: `calc`) → `calc.exe`.
+     - `bloc` (sinónimos: `notepad`, `bloc de notas`) → `notepad.exe`.
+     - `spotify` → resuelve ejecutable en `AppData\Roaming\Spotify\Spotify.exe` o `shutil.which("spotify")`.
 
-2. **Filtro de Seguridad por Herramienta (`app/infrastructure/mcp/config.py` y `bridge.py`)**:
-   - Agrega dos campos opcionales a la configuración de cada servidor MCP:
-     - `allowed_tools: list[str] = []` (si no está vacío, solo se registran las herramientas cuyo nombre esté en esta lista).
-     - `blocked_tools: list[str] = []` (cualquier herramienta cuyo nombre coincida o contenga una palabra bloqueada —comparación case-insensitive— se omite y no se registra en `SkillRegistry`).
-   - En `MCPBridge.startup()`, aplica este filtro antes de registrar cada `MCPToolSkill` y registra en `logger.info` cuántas herramientas se cargaron y cuántas fueron bloqueadas por política de seguridad.
+2. **Skill `open_application`**:
+   - Parámetro: `app_name: str` (descripción clara listando los alias permitidos para que el LLM sepa exactamente qué puede abrir).
+   - Normaliza `app_name` (minúsculas y `.strip()`).
+   - Si no está en la whitelist, devuelve un mensaje claro de rechazo por seguridad indicando las apps autorizadas.
+   - Si está autorizada, lanza el proceso de forma no bloqueante usando `subprocess.Popen([executable], shell=False)` (NUNCA `shell=True`) y devuelve confirmación corta apta para voz.
+   - Si el ejecutable no está instalado en el equipo, devuelve un mensaje amable sin lanzar excepciones no controladas.
 
-3. **Configuración de Gmail MCP (`mcp_servers.json` y `mcp_servers.example.json`)**:
-   - Configura el servidor `gmail` usando el servidor MCP estándar `@gongrzhe/server-gmail-autoauth-mcp` vía `npx`:
-     - `enabled`: `true` en `mcp_servers.json` (`false` en `mcp_servers.example.json`).
-     - `transport`: `"stdio"`
-     - `command`: `"npx"` (en Windows, asegúrate en `bridge.py` o `config.py` de resolver correctamente `npx.cmd` si `sys.platform == "win32"` y `command == "npx"`, usando `shutil.which("npx") or "npx.cmd"`).
-     - `args`: `["-y", "@gongrzhe/server-gmail-autoauth-mcp"]`
-     - `env`:
-       - `GMAIL_OAUTH_PATH`: ruta absoluta a `C:\Users\carlos\Desktop\404-API-PY\GENESIS\GENESIS_BACKEND\secrets\gcp-oauth.keys.json`
-       - `GMAIL_CREDENTIALS_PATH`: ruta absoluta a `C:\Users\carlos\Desktop\404-API-PY\GENESIS\GENESIS_BACKEND\secrets\gmail-credentials.json`
-     - `blocked_tools`: `["send_email", "delete_email", "batch_delete_emails", "modify_email", "batch_modify_emails"]` (solo lectura, búsqueda y creación de borradores).
+3. **Skill `open_url`**:
+   - Parámetro: `url: str` (URL completa a abrir en el navegador predeterminado).
+   - Valida con `urllib.parse.urlparse(url)` que `scheme` sea estrictamente `"http"` o `"https"` y que exista `netloc`. Rechaza cualquier otro esquema (`file`, `javascript`, `cmd`, etc.).
+   - Abre la URL con `webbrowser.open(url)` y devuelve confirmación breve.
 
-4. **Guía de Voz para Correos (`app/infrastructure/config/prompts.py`)**:
-   - Agrega una regla breve indicando que al reportar correos de Gmail, resuma de forma natural para voz (remitente, asunto y 1 frase clave por correo, máximo 3 correos a la vez, sin leer encabezados técnicos ni enlaces).
+4. **Registro Condicional por `GENESIS_MODE`**:
+   - Registra `open_application` y `open_url` en `SkillRegistry` **solo** si `GENESIS_MODE == "local"`.
+   - Deja un `logger.info` claro al arranque indicando si las skills de control local del PC fueron activadas o omitidas por modo nube.
 
 # VERIFICACIÓN OBLIGATORIA
-1. Verifica que `git status` (si hay repo Git) o `.gitignore` ignora `secrets/` y `mcp_servers.json`.
-2. Ejecuta el chequeo AST de pureza confirmando **0 imports prohibidos** en `app/domain/` y `app/application/`.
-3. Ejecuta pruebas unitarias confirmando que `MCPBridge` bloquea `send_email` y `delete_email` cuando están en `blocked_tools`, mientras sí registra herramientas seguras como `search_emails` o `read_email`.
-4. Entrégame un reporte breve con los cambios y el resultado de las verificaciones.
+1. Ejecuta el chequeo AST de pureza confirmando **0 imports prohibidos** en `app/domain/` y `app/application/`.
+2. Ejecuta `pytest tests/test_local_pc_skills.py` (mockeando `subprocess.Popen` y `webbrowser.open` para no abrir ventanas reales durante los tests) verificando:
+   - Apps en whitelist se resuelven y llaman con `shell=False`.
+   - Apps fuera de whitelist (ej. `cmd`, `regedit`, `rm -rf`) son rechazadas.
+   - URLs `https://` válidas pasan; `file:///C:/Windows` o `javascript:alert(1)` son rechazadas.
+3. Entrégame un reporte breve con los archivos tocados y el resultado de los tests.

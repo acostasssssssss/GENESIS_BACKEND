@@ -82,6 +82,10 @@ Lote 9.2 (Backend: Puente MCP Genérico + Adaptador al SkillRegistry)
 
 ![alt text](image.png)
 
+Lote 10.2A (este paso): Política de seguridad local (GENESIS_MODE=local) + Lanzador de aplicaciones con Whitelist (open_application) + Apertura segura de enlaces (open_url).
+
+Lote 10.2B (siguiente paso): Gestor de archivos en Sandbox (listar y crear carpetas/archivos solo dentro de tus rutas permitidas, bloqueando secrets/, .env y carpetas del sistema).
+
 
 
 
