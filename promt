@@ -1,56 +1,61 @@
 # ROL Y CONTEXTO
-Actúa como un Arquitecto Backend Senior especialista en Python 3.12, FastAPI, Clean Architecture y APIs de audio/IA en:
+Actúa como un Arquitecto Backend Senior especialista en Python 3.12, FastAPI, Clean Architecture y MCP en:
 `C:\Users\carlos\Desktop\404-API-PY\GENESIS\GENESIS_BACKEND`
 
-Ejecutaremos la **Fase 10 — Lote 10.1B: Endpoint de Transcripción de Voz con Groq Whisper (`POST /api/voice/transcribe`)** para habilitar el micrófono nativo en Tauri (WebView2) y navegador.
+Ejecutaremos la **Fase 10 — Lote 10.3A: Motor de Confirmación Humana (Botón + Voz) para acciones sensibles de Gmail y Diagnóstico/Robustez del Puente MCP**.
 
 # REGLA ESTRICTA DE ALCANCE
-- **REGLA DE DEPENDENCIA ESTRICTA:** `app/domain/` y `app/application/` deben permanecer con **0 imports externos**.
-- Verifica primero si `python-multipart` y `httpx` ya están instalados en el `venv`. Instala únicamente `python-multipart` si faltara (FastAPI lo requiere para `UploadFile`), y actualízalo en `requirements.txt` solo si fue necesario instalarlo. No agregues modelos locales ni librerías pesadas de audio.
-- Inspecciona `app/main.py`, los routers existentes, la configuración CORS y cómo se lee `GROQ_API_KEY` en `app/infrastructure/config/`.
-- Crea o modifica **únicamente**:
-  1. `app/infrastructure/voice/groq_whisper_service.py` (nuevo: cliente asíncrono a Groq Whisper).
-  2. El router de voz (ej. `app/presentation/api/voice.py` o la carpeta equivalente donde vivan los routers REST del proyecto) y su registro en `app/main.py`.
-  3. `tests/test_voice_transcribe.py` (nuevo).
-- **NO** toques `alembic/`, modelos ORM, `mcp/`, `prompts.py`, `ws.py`, `telegram.py`, `local_pc_skills.py`, `sandbox_fs_skills.py` ni adaptadores de chat LLM.
+- **REGLA DE DEPENDENCIA ESTRICTA:** `app/domain/` y `app/application/` deben mantener **0 imports externos** (solo stdlib y módulos internos de `domain`/`application`).
+- **NO** imprimas ni modifiques secretos en `secrets/`.
+- Inspecciona primero:
+  - `mcp_servers.json`
+  - `app/infrastructure/mcp/bridge.py` y `app/infrastructure/mcp/config.py`
+  - `app/application/use_cases/process_chat.py`
+  - `app/presentation/api/routers/ws.py` y `app/presentation/api/schemas/ws_events.py`
+  - `app/infrastructure/config/prompts.py`
+- **NO** toques `alembic/`, modelos ORM, `groq_whisper_service.py`, `voice.py`, `local_pc_skills.py` ni `sandbox_fs_skills.py`.
 
 # TAREAS A IMPLEMENTAR
 
-1. **Servicio Groq Whisper (`app/infrastructure/voice/groq_whisper_service.py`)**:
-   - Implementa una clase/función asíncrona `transcribe_audio(audio_bytes: bytes, filename: str, content_type: str, language: str = "es") -> str`.
-   - Usa `httpx.AsyncClient(timeout=20.0)` contra el endpoint oficial de Groq:
-     `POST https://api.groq.com/openai/v1/audio/transcriptions`
-   - Headers: `Authorization: Bearer <GROQ_API_KEY>`.
-   - Form multipart:
-     - `file`: `(filename, audio_bytes, content_type)`
-     - `model`: `"whisper-large-v3-turbo"`
-     - `language`: `language` (por defecto `"es"`)
-     - `response_format`: `"json"`
-     - `temperature`: `"0"`
-   - Manejo de errores limpio:
-     - Si falta `GROQ_API_KEY`, lanza una excepción controlada clara.
-     - Si Groq devuelve error HTTP o timeout, registra el detalle en logger y devuelve un error limpio sin filtrar la API key.
-   - Devuelve `response.json().get("text", "").strip()`.
+1. **Robustecer arranque y diagnóstico de MCP Gmail (`bridge.py` / `settings.py` / `mcp_servers.json`)**:
+   - Sube el timeout por defecto de arranque MCP de `15.0` a `30.0` segundos (en `settings.py` o `config.py`) para evitar fallos silenciosos cuando `npx` tarda en levantar `@gongrzhe/server-gmail-autoauth-mcp`.
+   - En `bridge.py`, mejora el log del fallo al conectar un servidor MCP para mostrar claramente el tipo de error y mensaje (sin exponer secretos) y registra un log `INFO` explícito listando cuántas tools de Gmail quedaron registradas al iniciar.
+   - En `mcp_servers.json`:
+     - Mueve `send_email`, `delete_email`, `batch_delete_emails`, `modify_email` y `batch_modify_emails` fuera de `blocked_tools` hacia una lista explícita de confirmación (ej. `confirmation_required_tools` o política equivalente en el motor de confirmación) de modo que **las tools de lectura sigan ejecutándose directo** y **las de envío/borrado/modificación siempre requieran aprobación humana**.
 
-2. **Endpoint REST `POST /api/voice/transcribe`**:
-   - Recibe `file: UploadFile = File(...)` y opcionalmente `language: str = Form("es")`.
-   - Validaciones antes de llamar a Groq:
-     - Verifica que el archivo no esté vacío (`0 bytes` → `400 Bad Request`).
-     - Límite máximo de tamaño: **10 MB** (si lo supera → `413 Payload Too Large`).
-     - Valida que el `content_type` o la extensión corresponda a audio soportado (`webm`, `ogg`, `wav`, `mp3`, `m4a`, `mp4`, `flac`; si el navegador envía `audio/webm;codecs=opus`, normalízalo a `audio/webm` y asigna un `filename` seguro como `recording.webm` si viene vacío).
-   - Devuelve JSON: `{"text": "<transcripcion>"}`.
-   - Verifica que la configuración CORS actual permita llamadas `POST` desde `http://localhost:5173` y orígenes de Tauri (`http://tauri.localhost`, `tauri://localhost`). Si faltan esos orígenes de Tauri en CORS, agrégalos sin romper los existentes.
+2. **Store de Confirmaciones Pendientes + Intercepción en `ProcessChatUseCase`**:
+   - Crea una entidad/puerto ligero en `app/domain/` (o `app/application/`) para gestionar acciones pendientes por `session_id` con expiración automática (TTL de 5 minutos):
+     - Campos: `confirmation_id` (uuid), `session_id`, `tool_name`, `arguments` (dict), `summary` (resumen legible en español de qué hará, ej. destinatario/asunto si es `send_email`, o cantidad/ID si es `delete_email`), `created_at`.
+   - Implementa el store en memoria por `session_id` en `app/infrastructure/` (singleton compartido por la app).
+   - **Al interceptar en `execute_tool(name, arguments)` dentro de `ProcessChatUseCase.execute`:**
+     - Si `name` está en la lista de herramientas que requieren confirmación (por nombre exacto MCP `mcp_gmail_send_email`, `mcp_gmail_delete_email`, `mcp_gmail_batch_delete_emails`, `mcp_gmail_modify_email`, `mcp_gmail_batch_modify_emails`):
+       - **NO ejecutes la tool todavía.**
+       - Guarda la acción pendiente para ese `session_id`.
+       - Emite un callback/evento `confirmation_required` con `{ confirmation_id, tool_name, title, summary, arguments }`.
+       - Devuelve al LLM un resultado controlado indicando que la acción quedó pausada esperando confirmación explícita del usuario (para que GÉNESIS le pida confirmación en voz natural, ej. *"Necesito tu confirmación para enviar este correo, puedes aprobarlo en pantalla o decirme sí o no"*).
+   - **Resolución por VOZ o BOTÓN:**
+     - Al inicio de `ProcessChatUseCase.execute`, antes de llamar al LLM, verifica si existe una confirmación pendiente vigente para `session_id`:
+       - Si el mensaje del usuario es una afirmación clara (ej. `"sí"`, `"si"`, `"aprobar"`, `"confirmo"`, `"dale"`, `"hazlo"`, `"adelante"`, `"enviar"`, `"borrar"`, normalizando tildes/puntuación): ejecuta la tool pendiente directamente, elimina la pendiente, emite `confirmation_resolved` (`approved: true`) y devuelve una respuesta natural confirmando el resultado real de la ejecución.
+       - Si el mensaje es una negativa clara (ej. `"no"`, `"cancelar"`, `"cancela"`, `"detener"`, `"abortar"`): descarta la acción pendiente sin ejecutarla, emite `confirmation_resolved` (`approved: false`) y responde confirmando la cancelación.
+       - Si el usuario pregunta o dice otra cosa distinta, mantiene o cancela limpiamente según corresponda sin ejecutar nunca la acción sensible por accidente.
 
-3. **Tests Unitarios (`tests/test_voice_transcribe.py`)**:
-   - Mockea la llamada HTTP a Groq (sin consumir API real) y valida:
-     - Transcripción exitosa devuelve `200` y `{"text": "..."}` con el modelo `whisper-large-v3-turbo`.
-     - Archivo vacío devuelve `400`.
-     - Archivo mayor a 10 MB devuelve `413`.
-     - Formato no soportado (ej. `text/plain` / `.txt`) devuelve `400`.
-     - Error de Groq o falta de `GROQ_API_KEY` devuelve error HTTP controlado (`502` o `503`) sin exponer secretos.
+3. **Soporte WebSocket (`ws.py` y `ws_events.py`)**:
+   - Agrega los eventos salientes `"confirmation_required"` y `"confirmation_resolved"` a `WsServerEvent`.
+   - Permite que `WsClientMessage` reciba opcionalmente un payload explícito de botón desde el HUD (por ejemplo `confirmation_decision: {"confirmation_id": "...", "approved": true | false}`), además de los mensajes de texto/voz normales.
+   - Si llega `confirmation_decision` por WebSocket, resuelve directamente esa confirmación (ejecutando o cancelando), emite `"confirmation_resolved"` y envía el `"reply"` correspondiente para que GÉNESIS también lo confirme por voz.
+
+4. **Actualizar `prompts.py`**:
+   - Ajusta las instrucciones de Gmail para indicar que GÉNESIS **sí puede leer correos directamente** y **puede proponer envíos, ediciones o eliminaciones**, aclarando que el sistema pedirá confirmación explícita al usuario antes de ejecutarlas.
+
+5. **Tests Unitarios (`tests/test_human_confirmation.py`)**:
+   - Valida con mocks (sin tocar Gmail real):
+     - Tool de lectura (`mcp_gmail_search_emails`) se ejecuta directo sin pedir confirmación.
+     - Tool sensible (`mcp_gmail_send_email`, `mcp_gmail_delete_email`) queda pausada, guarda acción pendiente y emite `confirmation_required` sin ejecutarse.
+     - Aprobar por voz (`"sí, dale"`) ejecuta la tool pendiente y emite `confirmation_resolved (approved=True)`.
+     - Cancelar por voz (`"no, cancélalo"`) descarta la tool sin ejecutarla y emite `confirmation_resolved (approved=False)`.
+     - Aprobar/cancelar mediante payload de botón (`confirmation_decision`) funciona igual y rechaza IDs inválidos o expirados.
 
 # VERIFICACIÓN OBLIGATORIA
-1. Ejecuta el chequeo AST de pureza confirmando **0 imports prohibidos** en `app/domain/` y `app/application/`.
-2. Confirma que `app.main:app` importa sin errores y que la ruta `POST /api/voice/transcribe` aparece registrada.
-3. Ejecuta los tests de `tests/test_voice_transcribe.py` dentro del `venv` y confirma que todos pasan.
-4. Entrégame un reporte breve con los archivos tocados, si se instaló `python-multipart` y el resultado de los tests.
+1. Ejecuta el chequeo AST confirmando **0 imports prohibidos** en `app/domain/` y `app/application/`.
+2. Ejecuta `tests/test_human_confirmation.py` (y tests existentes relacionados) dentro del `venv` y confirma que todos pasan.
+3. Entrégame un reporte breve con los archivos modificados, el contrato JSON exacto de `confirmation_required`, `confirmation_resolved` y `confirmation_decision` (para conectarlo al frontend), y el resultado de los tests.

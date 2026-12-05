@@ -31,7 +31,7 @@ class Settings(BaseSettings):
     WEB_SEARCH_TIMEOUT_SECONDS: float = 8.0
     MCP_ENABLED: bool = True
     MCP_CONFIG_PATH: str = "mcp_servers.json"
-    MCP_TIMEOUT_SECONDS: float = 15.0
+    MCP_TIMEOUT_SECONDS: float = 30.0
     MCP_MAX_RESULT_CHARS: int = 1800
 
     model_config = SettingsConfigDict(

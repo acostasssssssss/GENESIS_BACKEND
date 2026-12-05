@@ -98,8 +98,10 @@ Lote 10.1B (GENESIS_BACKEND): Crear el endpoint POST /api/voice/transcribe conec
 Lote 10.1C (GENESIS_FRONTEND): Actualizar useGenesisVoice.ts para grabar con MediaRecorder + autodetección de silencio y transcribir contra tu backend.
 
 
+Lote 10.3A (GENESIS_BACKEND): Habilitar el motor de Confirmación Humana (Human-in-the-Loop) en ProcessChatUseCase + ws.py.
 
 
+Lote 10.3B (GENESIS_FRONTEND): Construir la tarjeta holográfica de confirmación (Sí / No)
 
 
 ------------------------------------------------------------------------------------------

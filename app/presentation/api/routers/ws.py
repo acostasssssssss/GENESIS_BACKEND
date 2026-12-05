@@ -8,6 +8,7 @@ from app.application.dto.chat_dto import ProcessChatInput
 from app.application.use_cases.process_chat import ProcessChatUseCase
 from app.domain.entities.events import AgentEvent, AgentStatus
 from app.domain.exceptions import LLMConfigurationError, LLMProviderError
+from app.infrastructure.confirmations import default_confirmation_store
 from app.infrastructure.persistence.sqlalchemy.database import get_session_factory
 from app.infrastructure.persistence.sqlalchemy.repositories import (
     SQLAlchemyConversationRepository,
@@ -28,6 +29,7 @@ def _build_ws_use_case(db) -> ProcessChatUseCase:
         memory_repo=SQLAlchemyMemoryRepository(db),
         llm_provider=get_llm_provider(),
         skill_registry=default_skill_registry,
+        confirmation_store=default_confirmation_store,
     )
 
 
@@ -87,14 +89,58 @@ async def websocket_chat(websocket: WebSocket) -> None:
                 session_factory = get_session_factory()
                 async with session_factory() as db:
                     use_case = _build_ws_use_case(db)
-                    await use_case.execute(
-                        ProcessChatInput(
-                            message=client_msg.message,
-                            session_id=client_msg.session_id,
-                            channel=client_msg.channel,
-                        ),
-                        on_event=on_event,
-                    )
+                    if client_msg.confirmation_decision is not None:
+                        if not client_msg.session_id:
+                            await _send_event(
+                                websocket,
+                                WsServerEvent(
+                                    event="error",
+                                    status=AgentStatus.ERROR.value,
+                                    data={"detail": "Falta session_id para resolver la confirmación."},
+                                ),
+                            )
+                            await _send_event(
+                                websocket,
+                                WsServerEvent(
+                                    event="status",
+                                    status=AgentStatus.IDLE.value,
+                                ),
+                            )
+                        else:
+                            resolved = await use_case.resolve_confirmation(
+                                session_id=client_msg.session_id,
+                                confirmation_id=client_msg.confirmation_decision.confirmation_id,
+                                approved=client_msg.confirmation_decision.approved,
+                                channel=client_msg.channel,
+                                on_event=on_event,
+                            )
+                            if resolved is None:
+                                await _send_event(
+                                    websocket,
+                                    WsServerEvent(
+                                        event="error",
+                                        status=AgentStatus.ERROR.value,
+                                        session_id=client_msg.session_id,
+                                        data={"detail": "Confirmación inválida o expirada."},
+                                    ),
+                                )
+                                await _send_event(
+                                    websocket,
+                                    WsServerEvent(
+                                        event="status",
+                                        status=AgentStatus.IDLE.value,
+                                        session_id=client_msg.session_id,
+                                    ),
+                                )
+                    else:
+                        await use_case.execute(
+                            ProcessChatInput(
+                                message=client_msg.message or "",
+                                session_id=client_msg.session_id,
+                                channel=client_msg.channel,
+                            ),
+                            on_event=on_event,
+                        )
             except (LLMConfigurationError, LLMProviderError) as exc:
                 await _send_event(
                     websocket,

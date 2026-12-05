@@ -19,6 +19,7 @@ class MCPServerConfig:
     enabled: bool = True
     allowed_tools: list[str] = field(default_factory=list)
     blocked_tools: list[str] = field(default_factory=list)
+    confirmation_required_tools: list[str] = field(default_factory=list)
 
     def is_tool_allowed(self, tool_name: str) -> bool:
         lower_name = tool_name.strip().lower()

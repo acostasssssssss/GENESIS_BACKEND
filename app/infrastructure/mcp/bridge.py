@@ -120,15 +120,17 @@ class MCPBridge:
                 # Transferir el cierre del servidor al stack principal del puente
                 self._exit_stack.push_async_callback(server_stack.aclose)
                 logger.info(
-                    "Servidor MCP '%s' conectado (%d herramientas cargadas, %d bloqueadas por política).",
+                    "Servidor MCP '%s' conectado (%d herramientas cargadas, %d bloqueadas por política): %s",
                     server_cfg.name,
                     len(registered_for_server),
                     blocked_count,
+                    ", ".join(registered_for_server) if registered_for_server else "ninguna",
                 )
             except Exception as exc:
                 logger.warning(
-                    "No se pudo conectar el servidor MCP '%s': %s. Continuando sin él.",
+                    "No se pudo conectar el servidor MCP '%s' (%s: %s). Continuando sin él.",
                     server_cfg.name,
+                    type(exc).__name__,
                     exc,
                 )
                 try:
