@@ -1,55 +1,56 @@
 # ROL Y CONTEXTO
-Actúa como un Arquitecto Backend Senior especialista en Python 3.12, FastAPI, Clean Architecture y seguridad de sistemas de archivos en:
+Actúa como un Arquitecto Backend Senior especialista en Python 3.12, FastAPI, Clean Architecture y APIs de audio/IA en:
 `C:\Users\carlos\Desktop\404-API-PY\GENESIS\GENESIS_BACKEND`
 
-Ejecutaremos la **Fase 10 — Lote 10.2B: Gestor Seguro de Archivos en Sandbox (`list_sandbox_directory` + `create_sandbox_item`)**.
+Ejecutaremos la **Fase 10 — Lote 10.1B: Endpoint de Transcripción de Voz con Groq Whisper (`POST /api/voice/transcribe`)** para habilitar el micrófono nativo en Tauri (WebView2) y navegador.
 
 # REGLA ESTRICTA DE ALCANCE
-- **NO** instales nuevas dependencias de Python (usa únicamente librería estándar: `pathlib`, `os`, `tempfile`, `unittest`).
 - **REGLA DE DEPENDENCIA ESTRICTA:** `app/domain/` y `app/application/` deben permanecer con **0 imports externos**.
+- Verifica primero si `python-multipart` y `httpx` ya están instalados en el `venv`. Instala únicamente `python-multipart` si faltara (FastAPI lo requiere para `UploadFile`), y actualízalo en `requirements.txt` solo si fue necesario instalarlo. No agregues modelos locales ni librerías pesadas de audio.
+- Inspecciona `app/main.py`, los routers existentes, la configuración CORS y cómo se lee `GROQ_API_KEY` en `app/infrastructure/config/`.
 - Crea o modifica **únicamente**:
-  1. `app/infrastructure/skills/sandbox_fs_skills.py` (nuevo).
-  2. `app/infrastructure/skills/registry.py` y `app/infrastructure/skills/__init__.py` (para registrar las dos skills únicamente cuando `GENESIS_MODE == "local"`).
-  3. `tests/test_sandbox_fs_skills.py` (nuevo).
-- **NO** toques `alembic/`, modelos ORM, `mcp/`, `prompts.py`, `ws.py`, `telegram.py`, `local_pc_skills.py` ni adaptadores LLM.
+  1. `app/infrastructure/voice/groq_whisper_service.py` (nuevo: cliente asíncrono a Groq Whisper).
+  2. El router de voz (ej. `app/presentation/api/voice.py` o la carpeta equivalente donde vivan los routers REST del proyecto) y su registro en `app/main.py`.
+  3. `tests/test_voice_transcribe.py` (nuevo).
+- **NO** toques `alembic/`, modelos ORM, `mcp/`, `prompts.py`, `ws.py`, `telegram.py`, `local_pc_skills.py`, `sandbox_fs_skills.py` ni adaptadores de chat LLM.
 
 # TAREAS A IMPLEMENTAR
 
-1. **Política de Sandbox (`app/infrastructure/skills/sandbox_fs_skills.py`)**:
-   - Define `get_allowed_sandbox_roots() -> list[Path]`:
-     - Por defecto incluye `Path.home() / "Desktop"` y `Path.home() / "Documents"` (si existen).
-     - Si existe la variable de entorno `GENESIS_SANDBOX_DIRS` (rutas separadas por `;` en Windows o `,`), agrega también esas rutas resueltas.
-   - Define un validador estricto `resolve_safe_path(raw_path: str, allowed_roots: list[Path]) -> Path`:
-     - Soporta alias amigables al inicio de la ruta como `desktop/...`, `escritorio/...`, `documents/...`, `documentos/...` o rutas absolutas.
-     - Resuelve la ruta real con `.resolve()` y valida con `.is_relative_to(root)` que pertenezca estrictamente a una de las raíces permitidas (bloqueando path traversal `../` y symlinks fuera del sandbox).
-     - Bloquea cualquier componente de ruta sensible (case-insensitive): `.env`, `secrets`, `.git`, `.ssh`, o archivos que terminen en `.keys.json` o `credentials.json`.
-   - Define `ALLOWED_TEXT_EXTENSIONS = {".txt", ".md", ".json", ".csv", ".log"}` para la creación de archivos (rechaza explícitamente ejecutables o scripts como `.exe`, `.bat`, `.cmd`, `.ps1`, `.vbs`, `.sh`).
+1. **Servicio Groq Whisper (`app/infrastructure/voice/groq_whisper_service.py`)**:
+   - Implementa una clase/función asíncrona `transcribe_audio(audio_bytes: bytes, filename: str, content_type: str, language: str = "es") -> str`.
+   - Usa `httpx.AsyncClient(timeout=20.0)` contra el endpoint oficial de Groq:
+     `POST https://api.groq.com/openai/v1/audio/transcriptions`
+   - Headers: `Authorization: Bearer <GROQ_API_KEY>`.
+   - Form multipart:
+     - `file`: `(filename, audio_bytes, content_type)`
+     - `model`: `"whisper-large-v3-turbo"`
+     - `language`: `language` (por defecto `"es"`)
+     - `response_format`: `"json"`
+     - `temperature`: `"0"`
+   - Manejo de errores limpio:
+     - Si falta `GROQ_API_KEY`, lanza una excepción controlada clara.
+     - Si Groq devuelve error HTTP o timeout, registra el detalle en logger y devuelve un error limpio sin filtrar la API key.
+   - Devuelve `response.json().get("text", "").strip()`.
 
-2. **Skill `list_sandbox_directory`**:
-   - Parámetro: `path: str` (ej. `"escritorio"`, `"documentos"`, `"escritorio/Proyectos"`).
-   - Valida con `resolve_safe_path`. Si es inválida o no existe, devuelve mensaje amable de rechazo/error sin lanzar excepciones no controladas.
-   - Lista carpetas primero y luego archivos, limitado a máximo **25 elementos** (indicando si hay más) para no saturar el presupuesto de tokens de Groq.
+2. **Endpoint REST `POST /api/voice/transcribe`**:
+   - Recibe `file: UploadFile = File(...)` y opcionalmente `language: str = Form("es")`.
+   - Validaciones antes de llamar a Groq:
+     - Verifica que el archivo no esté vacío (`0 bytes` → `400 Bad Request`).
+     - Límite máximo de tamaño: **10 MB** (si lo supera → `413 Payload Too Large`).
+     - Valida que el `content_type` o la extensión corresponda a audio soportado (`webm`, `ogg`, `wav`, `mp3`, `m4a`, `mp4`, `flac`; si el navegador envía `audio/webm;codecs=opus`, normalízalo a `audio/webm` y asigna un `filename` seguro como `recording.webm` si viene vacío).
+   - Devuelve JSON: `{"text": "<transcripcion>"}`.
+   - Verifica que la configuración CORS actual permita llamadas `POST` desde `http://localhost:5173` y orígenes de Tauri (`http://tauri.localhost`, `tauri://localhost`). Si faltan esos orígenes de Tauri en CORS, agrégalos sin romper los existentes.
 
-3. **Skill `create_sandbox_item`**:
-   - Parámetros:
-     - `path: str` (ruta destino dentro del sandbox, ej. `"escritorio/Notas_Genesis.txt"` o `"escritorio/Proyectos"`).
-     - `item_type: str` (`"folder"` o `"file"`).
-     - `content: str = ""` (contenido de texto cuando `item_type == "file"`, limitado a 10,000 caracteres).
-   - Si `item_type == "folder"`: crea la carpeta con `mkdir(parents=True, exist_ok=True)`.
-   - Si `item_type == "file"`:
-     - Verifica que la extensión esté en `ALLOWED_TEXT_EXTENSIONS` (si no tiene extensión, sugiere o rechaza claramente).
-     - **Protección contra sobrescritura:** Si el archivo ya existe, **NO** lo sobrescribe; devuelve un mensaje claro indicando que ya existe.
-     - Crea carpetas padre si faltan (siempre dentro del sandbox) y escribe en UTF-8.
-   - Devuelve confirmación corta apta para voz.
-
-4. **Registro Condicional (`registry.py` / `__init__.py`)**:
-   - Registra `list_sandbox_directory` y `create_sandbox_item` junto a las skills locales **únicamente** cuando `GENESIS_MODE == "local"`.
+3. **Tests Unitarios (`tests/test_voice_transcribe.py`)**:
+   - Mockea la llamada HTTP a Groq (sin consumir API real) y valida:
+     - Transcripción exitosa devuelve `200` y `{"text": "..."}` con el modelo `whisper-large-v3-turbo`.
+     - Archivo vacío devuelve `400`.
+     - Archivo mayor a 10 MB devuelve `413`.
+     - Formato no soportado (ej. `text/plain` / `.txt`) devuelve `400`.
+     - Error de Groq o falta de `GROQ_API_KEY` devuelve error HTTP controlado (`502` o `503`) sin exponer secretos.
 
 # VERIFICACIÓN OBLIGATORIA
 1. Ejecuta el chequeo AST de pureza confirmando **0 imports prohibidos** en `app/domain/` y `app/application/`.
-2. Ejecuta los tests unitarios en `tests/test_sandbox_fs_skills.py` (usando `tempfile.TemporaryDirectory()` como raíz de prueba para no tocar el Desktop/Documents real) verificando:
-   - Listar y crear carpetas/archivos `.txt` y `.md` dentro del sandbox funciona correctamente.
-   - Path traversal (`../`), rutas fuera del sandbox (`C:\Windows`), archivos sensibles (`.env`, `secrets/gcp-oauth.keys.json`) y extensiones peligrosas (`.bat`, `.ps1`, `.exe`) son rechazados.
-   - Intentar crear un archivo que ya existe NO lo sobrescribe.
-   - Registro condicional por `GENESIS_MODE` (`local` vs `cloud`).
-3. Entrégame un reporte breve con los archivos creados/modificados y el resultado de las verificaciones.
+2. Confirma que `app.main:app` importa sin errores y que la ruta `POST /api/voice/transcribe` aparece registrada.
+3. Ejecuta los tests de `tests/test_voice_transcribe.py` dentro del `venv` y confirma que todos pasan.
+4. Entrégame un reporte breve con los archivos tocados, si se instaló `python-multipart` y el resultado de los tests.

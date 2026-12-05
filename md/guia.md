@@ -86,7 +86,16 @@ Lote 10.2A (este paso): Política de seguridad local (GENESIS_MODE=local) + Lanz
 
 Lote 10.2B (siguiente paso): Gestor de archivos en Sandbox (listar y crear carpetas/archivos solo dentro de tus rutas permitidas, bloqueando secrets/, .env y carpetas del sistema).
 
+Lote 10.1: Carcasa Nativa en Tauri v2 (ventana limpia de escritorio + ícono en la bandeja del sistema + atajo global Ctrl + Shift + G)
 
+correr la app nativa 
+$env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
+cargo --version
+npm run tauri:dev
+
+Lote 10.1B (GENESIS_BACKEND): Crear el endpoint POST /api/voice/transcribe conectado a Groq Whisper (whisper-large-v3-turbo) en español.
+
+Lote 10.1C (GENESIS_FRONTEND): Actualizar useGenesisVoice.ts para grabar con MediaRecorder + autodetección de silencio y transcribir contra tu backend.
 
 
 

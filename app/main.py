@@ -39,9 +39,12 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+_TAURI_ORIGINS = ("http://tauri.localhost", "tauri://localhost")
+_cors_origins = list(dict.fromkeys([*settings.cors_origins_list, *_TAURI_ORIGINS]))
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.cors_origins_list,
+    allow_origins=_cors_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -52,6 +55,7 @@ app.include_router(chat.router)
 app.include_router(ws.router)
 app.include_router(telegram.router)
 app.include_router(voice.router)
+app.include_router(voice.api_router)
 app.include_router(memory.router)
 
 
