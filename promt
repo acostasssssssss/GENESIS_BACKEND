@@ -1,84 +1,50 @@
 # ROL Y CONTEXTO
-Actúa como un Arquitecto Backend Senior especialista en Python 3.12, FastAPI asíncrono (`lifespan`), Clean Architecture, DDD y Model Context Protocol (`mcp`).
+Actúa como un Arquitecto Backend Senior especialista en Python 3.12, FastAPI, Clean Architecture y seguridad en servidores MCP.
 
 Seguimos construyendo **GÉNESIS** en:
 `C:\Users\carlos\Desktop\404-API-PY\GENESIS\GENESIS_BACKEND`
 
-El Lote 9.1 (`GENESIS_MODE` + `web_search`) está completado. Ahora ejecutaremos la **Fase 9 — Lote 9.2: Puente MCP Genérico (`app/infrastructure/mcp/`) conectado al `SkillRegistry`**.
+El Lote 9.2 (Puente MCP Genérico) está completado y el usuario ya guardó sus credenciales OAuth2 en `secrets/gcp-oauth.keys.json`. Ahora ejecutaremos la **Fase 9 — Lote 9.3: Blindaje de Herramientas MCP (`allowed_tools`/`blocked_tools`) + Configuración Segura de Gmail MCP**.
 
 # REGLA ESTRICTA DE ALCANCE
-- **DEPENDENCIA PERMITIDA:** Instala únicamente el SDK oficial `mcp` en el `venv` y agrégalo a `requirements.txt` (sin tocar otras versiones).
-- **REGLA DE DEPENDENCIA ESTRICTA:** `app/domain/` y `app/application/` deben permanecer 100% libres de `fastapi`, `sqlalchemy`, `pydantic_settings`, `google`, `httpx`, `edge_tts` y `mcp`.
-- Inspecciona primero `app/main.py`, `app/infrastructure/skills/registry.py`, `app/infrastructure/skills/web_search_skill.py` y `app/presentation/api/dependencies.py` para respetar exactamente cómo se registran las skills y cómo se maneja el `lifespan` de FastAPI.
-- Crea o modifica **únicamente** estos archivos:
-  1. `requirements.txt`
-  2. `app/infrastructure/config/settings.py`, `.env.example`, `render.yaml` y `.gitignore`
-  3. `mcp_servers.example.json` (nuevo, en la raíz de `GENESIS_BACKEND`)
-  4. `app/infrastructure/mcp/__init__.py` (nuevo)
-  5. `app/infrastructure/mcp/config.py` (nuevo)
-  6. `app/infrastructure/mcp/bridge.py` (nuevo)
-  7. `app/infrastructure/mcp/mcp_tool_skill.py` (nuevo)
-  8. `app/main.py` (integración limpia en `lifespan` para conectar/desconectar el puente MCP)
+- **NO** instales nuevas dependencias de Python.
+- **REGLA DE DEPENDENCIA ESTRICTA:** `app/domain/` y `app/application/` deben permanecer 100% libres de imports externos.
+- Modifica o crea **únicamente** estos archivos:
+  1. `.gitignore`
+  2. `app/infrastructure/mcp/config.py`
+  3. `app/infrastructure/mcp/bridge.py`
+  4. `mcp_servers.example.json`
+  5. `mcp_servers.json` (nuevo, ignorado por Git, listo para el entorno local del usuario)
+  6. `app/infrastructure/config/prompts.py`
 - **NO** toques `alembic/`, modelos ORM, `voice.py`, `memory.py`, `ws.py`, `telegram.py` ni adaptadores LLM.
 
 # TAREAS A IMPLEMENTAR
 
-1. **Configuración MCP (`settings.py`, `.env.example`, `render.yaml`, `.gitignore`, `mcp_servers.example.json`)**:
-   - Agrega en `Settings`:
-     - `MCP_ENABLED: bool = True`
-     - `MCP_CONFIG_PATH: str = "mcp_servers.json"`
-     - `MCP_TIMEOUT_SECONDS: float = 15.0`
-     - `MCP_MAX_RESULT_CHARS: int = 1800` (recorte de seguridad para no saturar el TPM de Groq).
-   - Agrega `mcp_servers.json` a `.gitignore` (porque ahí vivirán rutas locales y variables sensibles del usuario).
-   - Crea `mcp_servers.example.json` documentando el formato estándar:
-     ```json
-     {
-       "mcpServers": {
-         "ejemplo_local": {
-           "enabled": false,
-           "transport": "stdio",
-           "command": "npx",
-           "args": ["-y", "@modelcontextprotocol/server-everything"],
-           "env": {}
-         }
-       }
-     }
-     ```
-   - Documenta las variables `MCP_*` en `.env.example` y `render.yaml` (en `render.yaml` deja `MCP_ENABLED=false` por defecto).
+1. **Protección de Secretos (`.gitignore`)**:
+   - Agrega `secrets/` y `*.keys.json` a `.gitignore` para asegurar que nunca se suban credenciales ni tokens OAuth a Git.
 
-2. **Cargador de Configuración (`app/infrastructure/mcp/config.py` — nuevo)**:
-   - Parsea `MCP_CONFIG_PATH` de forma segura.
-   - Si el archivo no existe o está vacío, devuelve una lista vacía sin lanzar error.
-   - Filtra servidores con `"enabled": false`.
-   - Respeta `GENESIS_MODE`: si `GENESIS_MODE == "cloud"` y un servidor usa `transport == "stdio"`, lo omite registrando un `logger.info` (por seguridad en nube, salvo que se configure transporte remoto en el futuro).
+2. **Filtro de Seguridad por Herramienta (`app/infrastructure/mcp/config.py` y `bridge.py`)**:
+   - Agrega dos campos opcionales a la configuración de cada servidor MCP:
+     - `allowed_tools: list[str] = []` (si no está vacío, solo se registran las herramientas cuyo nombre esté en esta lista).
+     - `blocked_tools: list[str] = []` (cualquier herramienta cuyo nombre coincida o contenga una palabra bloqueada —comparación case-insensitive— se omite y no se registra en `SkillRegistry`).
+   - En `MCPBridge.startup()`, aplica este filtro antes de registrar cada `MCPToolSkill` y registra en `logger.info` cuántas herramientas se cargaron y cuántas fueron bloqueadas por política de seguridad.
 
-3. **Adaptador de Herramienta MCP a Skill (`app/infrastructure/mcp/mcp_tool_skill.py` — nuevo)**:
-   - Implementa la misma interfaz de Skill que usa `SkillRegistry` (`name`, `description`, `parameters_schema`, `execute(**kwargs)`).
-   - **Nombre seguro:** `mcp_{server_name}_{tool_name}` sanitizado (solo `[a-zA-Z0-9_-]`, máximo 64 caracteres) para evitar colisiones con skills nativas y cumplir con las reglas de Function Calling de Groq y Gemini.
-   - Al ejecutarse:
-     - Invoca la herramienta en la sesión MCP con `asyncio.wait_for(..., timeout=timeout_seconds)`.
-     - Extrae el contenido textual de la respuesta MCP, sanitiza y recorta a `MCP_MAX_RESULT_CHARS` indicando `"... [recortado]"` si excede el límite.
-     - Si ocurre timeout o error del servidor MCP, retorna un diccionario de error controlado sin tumbar el flujo de chat.
+3. **Configuración de Gmail MCP (`mcp_servers.json` y `mcp_servers.example.json`)**:
+   - Configura el servidor `gmail` usando el servidor MCP estándar `@gongrzhe/server-gmail-autoauth-mcp` vía `npx`:
+     - `enabled`: `true` en `mcp_servers.json` (`false` en `mcp_servers.example.json`).
+     - `transport`: `"stdio"`
+     - `command`: `"npx"` (en Windows, asegúrate en `bridge.py` o `config.py` de resolver correctamente `npx.cmd` si `sys.platform == "win32"` y `command == "npx"`, usando `shutil.which("npx") or "npx.cmd"`).
+     - `args`: `["-y", "@gongrzhe/server-gmail-autoauth-mcp"]`
+     - `env`:
+       - `GMAIL_OAUTH_PATH`: ruta absoluta a `C:\Users\carlos\Desktop\404-API-PY\GENESIS\GENESIS_BACKEND\secrets\gcp-oauth.keys.json`
+       - `GMAIL_CREDENTIALS_PATH`: ruta absoluta a `C:\Users\carlos\Desktop\404-API-PY\GENESIS\GENESIS_BACKEND\secrets\gmail-credentials.json`
+     - `blocked_tools`: `["send_email", "delete_email", "batch_delete_emails", "modify_email", "batch_modify_emails"]` (solo lectura, búsqueda y creación de borradores).
 
-4. **Puente MCP (`app/infrastructure/mcp/bridge.py` — nuevo)**:
-   - Implementa `MCPBridge` usando `contextlib.AsyncExitStack` para gestionar limpiamente el ciclo de vida de los clientes MCP (`stdio_client` + `ClientSession` del SDK `mcp`).
-   - Método `async def startup(skill_registry) -> list[str]`:
-     - Si `not settings.MCP_ENABLED`, retorna `[]`.
-     - Conecta cada servidor habilitado de forma aislada (`try/except` por servidor: si uno falla, registra `logger.warning` y continúa con los demás sin impedir que FastAPI arranque).
-     - Llama a `session.initialize()` y `session.list_tools()`.
-     - Envuelve cada tool en `MCPToolSkill` y la registra en el `SkillRegistry` global.
-     - Devuelve la lista de nombres de skills MCP registradas.
-   - Método `async def shutdown() -> None`: cierra limpiamente el `AsyncExitStack` sin dejar subprocesos huérfanos en Windows.
-
-5. **Integración en `app/main.py`**:
-   - Conecta `mcp_bridge.startup(skill_registry)` al iniciar el `lifespan` de FastAPI y `mcp_bridge.shutdown()` al cerrar.
+4. **Guía de Voz para Correos (`app/infrastructure/config/prompts.py`)**:
+   - Agrega una regla breve indicando que al reportar correos de Gmail, resuma de forma natural para voz (remitente, asunto y 1 frase clave por correo, máximo 3 correos a la vez, sin leer encabezados técnicos ni enlaces).
 
 # VERIFICACIÓN OBLIGATORIA
-1. Confirma que `mcp` quedó instalado en el `venv` y agregado a `requirements.txt`.
-2. Verifica que `app.main:app` importa y arranca limpiamente incluso cuando `mcp_servers.json` no existe (0 errores).
-3. Ejecuta el chequeo AST de pureza confirmando **0 imports prohibidos** en `app/domain/` y `app/application/`.
-4. Ejecuta pruebas unitarias (mockeando la sesión MCP) que verifiquen:
-   - `MCPBridge` descubre herramientas de un servidor mockeado, las envuelve en `MCPToolSkill` con nombre sanitizado (`mcp_<server>_<tool>`) y las registra en `SkillRegistry`.
-   - `MCPToolSkill.execute()` recorta respuestas mayores a `MCP_MAX_RESULT_CHARS` y maneja `asyncio.TimeoutError` sin excepción no capturada.
-   - Si un servidor MCP falla al conectar, `MCPBridge.startup()` no rompe el arranque y mantiene operativas las skills nativas.
-5. Entrégame un reporte breve con los archivos creados/modificados y el resultado de todas las verificaciones.
+1. Verifica que `git status` (si hay repo Git) o `.gitignore` ignora `secrets/` y `mcp_servers.json`.
+2. Ejecuta el chequeo AST de pureza confirmando **0 imports prohibidos** en `app/domain/` y `app/application/`.
+3. Ejecuta pruebas unitarias confirmando que `MCPBridge` bloquea `send_email` y `delete_email` cuando están en `blocked_tools`, mientras sí registra herramientas seguras como `search_emails` o `read_email`.
+4. Entrégame un reporte breve con los cambios y el resultado de las verificaciones.

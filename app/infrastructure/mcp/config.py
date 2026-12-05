@@ -17,6 +17,20 @@ class MCPServerConfig:
     env: dict[str, str] = field(default_factory=dict)
     transport: str = "stdio"
     enabled: bool = True
+    allowed_tools: list[str] = field(default_factory=list)
+    blocked_tools: list[str] = field(default_factory=list)
+
+    def is_tool_allowed(self, tool_name: str) -> bool:
+        lower_name = tool_name.strip().lower()
+        if self.allowed_tools:
+            allowed_lower = {t.strip().lower() for t in self.allowed_tools if t.strip()}
+            if lower_name not in allowed_lower:
+                return False
+        for blocked in self.blocked_tools:
+            token = blocked.strip().lower()
+            if token and (lower_name == token or token in lower_name):
+                return False
+        return True
 
 
 def load_mcp_server_configs(
@@ -77,6 +91,20 @@ def load_mcp_server_configs(
             else {}
         )
 
+        raw_allowed = raw_cfg.get("allowed_tools") or []
+        allowed_tools = (
+            [str(t).strip() for t in raw_allowed if str(t).strip()]
+            if isinstance(raw_allowed, list)
+            else []
+        )
+
+        raw_blocked = raw_cfg.get("blocked_tools") or []
+        blocked_tools = (
+            [str(t).strip() for t in raw_blocked if str(t).strip()]
+            if isinstance(raw_blocked, list)
+            else []
+        )
+
         configs.append(
             MCPServerConfig(
                 name=str(server_name).strip(),
@@ -85,6 +113,8 @@ def load_mcp_server_configs(
                 env=env,
                 transport=transport,
                 enabled=True,
+                allowed_tools=allowed_tools,
+                blocked_tools=blocked_tools,
             )
         )
 

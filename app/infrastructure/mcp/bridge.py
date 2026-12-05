@@ -3,6 +3,8 @@ from contextlib import AsyncExitStack
 import logging
 import os
 from pathlib import Path
+import shutil
+import sys
 from typing import Any
 
 from mcp import ClientSession, StdioServerParameters
@@ -34,8 +36,12 @@ class MCPBridge:
         merged_env = dict(os.environ)
         merged_env.update(server_cfg.env)
 
+        command = server_cfg.command
+        if sys.platform == "win32" and command.lower() == "npx":
+            command = shutil.which("npx") or "npx.cmd"
+
         params = StdioServerParameters(
-            command=server_cfg.command,
+            command=command,
             args=server_cfg.args,
             env=merged_env,
         )
@@ -83,9 +89,13 @@ class MCPBridge:
                 tools_list = getattr(tools_response, "tools", None) or []
 
                 registered_for_server: list[str] = []
+                blocked_count = 0
                 for tool in tools_list:
                     tool_name = str(getattr(tool, "name", "")).strip()
                     if not tool_name:
+                        continue
+                    if not server_cfg.is_tool_allowed(tool_name):
+                        blocked_count += 1
                         continue
                     description = str(getattr(tool, "description", "") or "")
                     input_schema = getattr(tool, "inputSchema", None)
@@ -110,9 +120,10 @@ class MCPBridge:
                 # Transferir el cierre del servidor al stack principal del puente
                 self._exit_stack.push_async_callback(server_stack.aclose)
                 logger.info(
-                    "Servidor MCP '%s' conectado (%d herramientas registradas).",
+                    "Servidor MCP '%s' conectado (%d herramientas cargadas, %d bloqueadas por política).",
                     server_cfg.name,
                     len(registered_for_server),
+                    blocked_count,
                 )
             except Exception as exc:
                 logger.warning(

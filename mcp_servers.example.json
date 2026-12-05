@@ -1,11 +1,22 @@
 {
   "mcpServers": {
-    "ejemplo_local": {
+    "gmail": {
       "enabled": false,
       "transport": "stdio",
       "command": "npx",
-      "args": ["-y", "@modelcontextprotocol/server-everything"],
-      "env": {}
+      "args": ["-y", "@gongrzhe/server-gmail-autoauth-mcp"],
+      "env": {
+        "GMAIL_OAUTH_PATH": "C:\\ruta\\a\\secrets\\gcp-oauth.keys.json",
+        "GMAIL_CREDENTIALS_PATH": "C:\\ruta\\a\\secrets\\gmail-credentials.json"
+      },
+      "allowed_tools": [],
+      "blocked_tools": [
+        "send_email",
+        "delete_email",
+        "batch_delete_emails",
+        "modify_email",
+        "batch_modify_emails"
+      ]
     }
   }
 }
