@@ -103,6 +103,8 @@ Lote 10.3A (GENESIS_BACKEND): Habilitar el motor de Confirmación Humana (Human-
 
 Lote 10.3B (GENESIS_FRONTEND): Construir la tarjeta holográfica de confirmación (Sí / No)
 
+Lote 10.3C — Precisión Gmail + Whisper + Validación)
+(Lote 10.3D — Dictado Híbrido: Pausa de 3s + Enviar/Cancelar)
 
 ------------------------------------------------------------------------------------------
 

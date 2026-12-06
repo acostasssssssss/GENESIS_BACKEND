@@ -111,6 +111,7 @@ class TestVoiceTranscribeEndpoint(unittest.TestCase):
                 "language": "es",
                 "response_format": "json",
                 "temperature": "0",
+                "prompt": groq_whisper_service.DEFAULT_WHISPER_PROMPT,
             },
         )
         sent_filename, sent_bytes, sent_mime = captured["files"]["file"]

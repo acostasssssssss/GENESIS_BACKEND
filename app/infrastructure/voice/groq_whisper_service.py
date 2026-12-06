@@ -14,6 +14,10 @@ GROQ_TRANSCRIPTIONS_URL: Final[str] = (
 )
 GROQ_WHISPER_MODEL: Final[str] = "whisper-large-v3-turbo"
 GROQ_WHISPER_TIMEOUT_SECONDS: Final[float] = 20.0
+DEFAULT_WHISPER_PROMPT: Final[str] = (
+    "Génesis, Carlos, correo electrónico, arroba, @gmail.com, @hotmail.com, "
+    "@outlook.com, Gmail, borrador, enviar, cancelar, aprobar."
+)
 
 
 class GroqWhisperError(RuntimeError):
@@ -58,9 +62,11 @@ class GroqWhisperService:
         filename: str,
         content_type: str,
         language: str = "es",
+        prompt: str | None = DEFAULT_WHISPER_PROMPT,
     ) -> str:
         api_key = self._resolve_api_key()
         safe_language = (language or "es").strip() or "es"
+        effective_prompt = (prompt or "").strip()
 
         headers = {"Authorization": f"Bearer {api_key}"}
         files = {"file": (filename, audio_bytes, content_type)}
@@ -70,6 +76,8 @@ class GroqWhisperService:
             "response_format": "json",
             "temperature": "0",
         }
+        if effective_prompt:
+            data["prompt"] = effective_prompt
 
         try:
             async with httpx.AsyncClient(timeout=self._timeout_seconds) as client:
@@ -127,6 +135,7 @@ async def transcribe_audio(
     filename: str,
     content_type: str,
     language: str = "es",
+    prompt: str | None = DEFAULT_WHISPER_PROMPT,
 ) -> str:
     """Transcribe bytes de audio usando Groq Whisper (whisper-large-v3-turbo)."""
     return await _default_service.transcribe_audio(
@@ -134,4 +143,5 @@ async def transcribe_audio(
         filename=filename,
         content_type=content_type,
         language=language,
+        prompt=prompt,
     )

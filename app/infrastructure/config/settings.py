@@ -14,11 +14,11 @@ class Settings(BaseSettings):
     GROQ_API_KEY: str = ""
     GROQ_BASE_URL: str = "https://api.groq.com/openai/v1"
     GROQ_MODEL: str = "openai/gpt-oss-120b"
-    GROQ_FALLBACK_MODELS: str = "openai/gpt-oss-20b,qwen/qwen3.8-27b"
+    GROQ_FALLBACK_MODELS: str = "openai/gpt-oss-20b"
     GROQ_TIMEOUT_SECONDS: float = 18.0
     GEMINI_API_KEY: str = ""
     GEMINI_MODEL: str = "gemini-4-hydrogen"
-    GEMINI_FALLBACK_MODELS: str = "gemini-4-neon,gemini-4-carbon"
+    GEMINI_FALLBACK_MODELS: str = ""
     GEMINI_TIMEOUT_SECONDS: float = 18.0
     DATABASE_URL: str = ""
     TELEGRAM_BOT_TOKEN: str = ""
@@ -33,6 +33,7 @@ class Settings(BaseSettings):
     MCP_CONFIG_PATH: str = "mcp_servers.json"
     MCP_TIMEOUT_SECONDS: float = 30.0
     MCP_MAX_RESULT_CHARS: int = 1800
+    GMAIL_SELF_EMAIL: str = ""
 
     model_config = SettingsConfigDict(
         env_file=".env",

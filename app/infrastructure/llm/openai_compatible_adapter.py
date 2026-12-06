@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 import re
@@ -19,8 +20,21 @@ from app.infrastructure.config.settings import settings
 
 logger = logging.getLogger(__name__)
 
-RETRYABLE_HTTP_STATUS = {429, 500, 502, 503, 504}
+RETRYABLE_HTTP_STATUS = {404, 429, 500, 502, 503, 504}
+EXHAUSTING_HTTP_STATUS = {404, 429}
 AUTH_HTTP_STATUS = {401, 403}
+MAX_RETRY_AFTER_WAIT_SECONDS = 10.0
+
+
+def _parse_retry_after_seconds(headers: httpx.Headers) -> float | None:
+    raw = headers.get("retry-after")
+    if not raw:
+        return None
+    try:
+        value = float(raw.strip())
+    except ValueError:
+        return None
+    return value if value >= 0 else None
 
 
 def strip_thinking_blocks(text: str) -> str:
@@ -141,7 +155,13 @@ class OpenAICompatibleLLMAdapter(LLMProviderPort):
         openai_messages: list[dict[str, Any]],
         openai_tools: list[dict[str, Any]] | None,
         candidates: list[str],
+        exhausted_models: set[str] | None = None,
     ) -> tuple[dict[str, Any], str]:
+        if not candidates:
+            raise LLMProviderError(
+                f"No quedan modelos disponibles en {self._provider_name} para esta petición."
+            )
+
         url = f"{self._base_url}/chat/completions"
         headers = {
             "Authorization": f"Bearer {self._api_key.strip()}",
@@ -162,6 +182,25 @@ class OpenAICompatibleLLMAdapter(LLMProviderPort):
                 response = await client.post(url, headers=headers, json=body)
                 status_code = response.status_code
 
+                if status_code == 429:
+                    retry_after = _parse_retry_after_seconds(response.headers)
+                    if (
+                        retry_after is not None
+                        and retry_after <= MAX_RETRY_AFTER_WAIT_SECONDS
+                    ):
+                        wait_seconds = retry_after + 0.5
+                        logger.warning(
+                            "Modelo '%s' (%s) respondió HTTP 429 con retry-after=%.2fs. "
+                            "Esperando %.2fs para 1 reintento.",
+                            model_id,
+                            self._provider_name,
+                            retry_after,
+                            wait_seconds,
+                        )
+                        await asyncio.sleep(wait_seconds)
+                        response = await client.post(url, headers=headers, json=body)
+                        status_code = response.status_code
+
                 if status_code in AUTH_HTTP_STATUS:
                     logger.error(
                         "Error de autenticación (%s) en %s con modelo '%s'.",
@@ -175,6 +214,8 @@ class OpenAICompatibleLLMAdapter(LLMProviderPort):
 
                 has_next = idx + 1 < len(candidates)
                 if status_code in RETRYABLE_HTTP_STATUS:
+                    if exhausted_models is not None and status_code in EXHAUSTING_HTTP_STATUS:
+                        exhausted_models.add(model_id)
                     err = LLMProviderError(
                         f"HTTP {status_code} en {self._provider_name} ({model_id})"
                     )
@@ -250,7 +291,12 @@ class OpenAICompatibleLLMAdapter(LLMProviderPort):
         openai_tools = self.build_openai_tools(tools)
         candidates = self.model_chain
         active_model = candidates[0] if candidates else self._model
+        exhausted_models: set[str] = set()
         traces: list[ToolExecutionTrace] = []
+
+        def _available_candidates() -> list[str]:
+            ordered = [active_model] + [m for m in candidates if m != active_model]
+            return [m for m in ordered if m not in exhausted_models]
 
         async with httpx.AsyncClient(timeout=self._timeout_seconds) as client:
             for _ in range(max(1, max_tool_rounds)):
@@ -262,14 +308,12 @@ class OpenAICompatibleLLMAdapter(LLMProviderPort):
                         )
                     )
 
-                ordered_candidates = [active_model] + [
-                    m for m in candidates if m != active_model
-                ]
                 data, used_model = await self._post_with_fallback(
                     client=client,
                     openai_messages=openai_messages,
                     openai_tools=openai_tools,
-                    candidates=ordered_candidates,
+                    candidates=_available_candidates(),
+                    exhausted_models=exhausted_models,
                 )
                 active_model = used_model
 
@@ -354,14 +398,12 @@ class OpenAICompatibleLLMAdapter(LLMProviderPort):
                     ),
                 }
             )
-            ordered_candidates = [active_model] + [
-                m for m in candidates if m != active_model
-            ]
             final_data, used_model = await self._post_with_fallback(
                 client=client,
                 openai_messages=openai_messages,
                 openai_tools=None,
-                candidates=ordered_candidates,
+                candidates=_available_candidates(),
+                exhausted_models=exhausted_models,
             )
             active_model = used_model
             final_choices = final_data.get("choices") or []

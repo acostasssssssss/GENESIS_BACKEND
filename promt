@@ -1,61 +1,47 @@
 # ROL Y CONTEXTO
-Actúa como un Arquitecto Backend Senior especialista en Python 3.12, FastAPI, Clean Architecture y MCP en:
+Actúa como un Arquitecto Backend Senior especialista en Python 3.12, FastAPI y Clean Architecture en:
 `C:\Users\carlos\Desktop\404-API-PY\GENESIS\GENESIS_BACKEND`
 
-Ejecutaremos la **Fase 10 — Lote 10.3A: Motor de Confirmación Humana (Botón + Voz) para acciones sensibles de Gmail y Diagnóstico/Robustez del Puente MCP**.
+Ejecutaremos una simplificación en la **Fase 10 — Lote 10.7**: devolverle autonomía conversacional al modelo para envíos de correo, dándole el contexto de su propia cuenta y dejando el bloqueo duro en Python únicamente para acciones destructivas (eliminación de correos).
 
 # REGLA ESTRICTA DE ALCANCE
-- **REGLA DE DEPENDENCIA ESTRICTA:** `app/domain/` y `app/application/` deben mantener **0 imports externos** (solo stdlib y módulos internos de `domain`/`application`).
-- **NO** imprimas ni modifiques secretos en `secrets/`.
+- **REGLA DE DEPENDENCIA ESTRICTA:** `app/domain/` y `app/application/` deben mantener **0 imports externos** (solo stdlib y módulos internos).
 - Inspecciona primero:
   - `mcp_servers.json`
-  - `app/infrastructure/mcp/bridge.py` y `app/infrastructure/mcp/config.py`
-  - `app/application/use_cases/process_chat.py`
-  - `app/presentation/api/routers/ws.py` y `app/presentation/api/schemas/ws_events.py`
+  - `app/infrastructure/config/settings.py`, `.env` y `.env.example`
   - `app/infrastructure/config/prompts.py`
-- **NO** toques `alembic/`, modelos ORM, `groq_whisper_service.py`, `voice.py`, `local_pc_skills.py` ni `sandbox_fs_skills.py`.
+  - `app/application/use_cases/process_chat.py`
+  - `tests/test_human_confirmation.py`
+- Modifica **únicamente** esos archivos (sin tocar `alembic/`, modelos ORM, `ws.py` ni `voice.py`).
 
 # TAREAS A IMPLEMENTAR
 
-1. **Robustecer arranque y diagnóstico de MCP Gmail (`bridge.py` / `settings.py` / `mcp_servers.json`)**:
-   - Sube el timeout por defecto de arranque MCP de `15.0` a `30.0` segundos (en `settings.py` o `config.py`) para evitar fallos silenciosos cuando `npx` tarda en levantar `@gongrzhe/server-gmail-autoauth-mcp`.
-   - En `bridge.py`, mejora el log del fallo al conectar un servidor MCP para mostrar claramente el tipo de error y mensaje (sin exponer secretos) y registra un log `INFO` explícito listando cuántas tools de Gmail quedaron registradas al iniciar.
-   - En `mcp_servers.json`:
-     - Mueve `send_email`, `delete_email`, `batch_delete_emails`, `modify_email` y `batch_modify_emails` fuera de `blocked_tools` hacia una lista explícita de confirmación (ej. `confirmation_required_tools` o política equivalente en el motor de confirmación) de modo que **las tools de lectura sigan ejecutándose directo** y **las de envío/borrado/modificación siempre requieran aprobación humana**.
+1. **Dejar el bloqueo duro solo para acciones destructivas (`mcp_servers.json` y `process_chat.py`)**:
+   - En `mcp_servers.json`, deja en `confirmation_required_tools` **únicamente** las herramientas destructivas:
+     `["delete_email", "batch_delete_emails"]`.
+   - Retira `send_email`, `modify_email` y `batch_modify_emails` de esa lista de bloqueo duro para que el modelo pueda decidir por sí mismo en la conversación cuándo ejecutarlas sin disparar dobles confirmaciones en Python.
+   - En `process_chat.py`:
+     - Elimina `_user_explicitly_authorized_email_send` y cualquier lógica regex ad-hoc para saltarse confirmaciones de `send_email` (ya no hace falta).
+     - Mantén intactos:
+       1. El motor de confirmación por voz para las herramientas que sigan en `confirmation_required_tools` (`delete_email`, `batch_delete_emails`).
+       2. El guardrail ligero de validación de formato de correo (rechazar direcciones sin `@` o dominios ficticios como `example.com`).
 
-2. **Store de Confirmaciones Pendientes + Intercepción en `ProcessChatUseCase`**:
-   - Crea una entidad/puerto ligero en `app/domain/` (o `app/application/`) para gestionar acciones pendientes por `session_id` con expiración automática (TTL de 5 minutos):
-     - Campos: `confirmation_id` (uuid), `session_id`, `tool_name`, `arguments` (dict), `summary` (resumen legible en español de qué hará, ej. destinatario/asunto si es `send_email`, o cantidad/ID si es `delete_email`), `created_at`.
-   - Implementa el store en memoria por `session_id` en `app/infrastructure/` (singleton compartido por la app).
-   - **Al interceptar en `execute_tool(name, arguments)` dentro de `ProcessChatUseCase.execute`:**
-     - Si `name` está en la lista de herramientas que requieren confirmación (por nombre exacto MCP `mcp_gmail_send_email`, `mcp_gmail_delete_email`, `mcp_gmail_batch_delete_emails`, `mcp_gmail_modify_email`, `mcp_gmail_batch_modify_emails`):
-       - **NO ejecutes la tool todavía.**
-       - Guarda la acción pendiente para ese `session_id`.
-       - Emite un callback/evento `confirmation_required` con `{ confirmation_id, tool_name, title, summary, arguments }`.
-       - Devuelve al LLM un resultado controlado indicando que la acción quedó pausada esperando confirmación explícita del usuario (para que GÉNESIS le pida confirmación en voz natural, ej. *"Necesito tu confirmación para enviar este correo, puedes aprobarlo en pantalla o decirme sí o no"*).
-   - **Resolución por VOZ o BOTÓN:**
-     - Al inicio de `ProcessChatUseCase.execute`, antes de llamar al LLM, verifica si existe una confirmación pendiente vigente para `session_id`:
-       - Si el mensaje del usuario es una afirmación clara (ej. `"sí"`, `"si"`, `"aprobar"`, `"confirmo"`, `"dale"`, `"hazlo"`, `"adelante"`, `"enviar"`, `"borrar"`, normalizando tildes/puntuación): ejecuta la tool pendiente directamente, elimina la pendiente, emite `confirmation_resolved` (`approved: true`) y devuelve una respuesta natural confirmando el resultado real de la ejecución.
-       - Si el mensaje es una negativa clara (ej. `"no"`, `"cancelar"`, `"cancela"`, `"detener"`, `"abortar"`): descarta la acción pendiente sin ejecutarla, emite `confirmation_resolved` (`approved: false`) y responde confirmando la cancelación.
-       - Si el usuario pregunta o dice otra cosa distinta, mantiene o cancela limpiamente según corresponda sin ejecutar nunca la acción sensible por accidente.
+2. **Darle contexto de identidad y criterio claro al modelo (`settings.py`, `.env`, `.env.example`, `prompts.py`)**:
+   - Agrega `GMAIL_SELF_EMAIL: str = ""` en `settings.py` (en `.env` configúralo como `GMAIL_SELF_EMAIL=easyymoney2222@gmail.com`; en `.env.example` déjalo vacío).
+   - Inyecta ese valor en la construcción del system prompt (`prompts.py`) para que GÉNESIS conozca su identidad de correo:
+     - Indica explícitamente que la cuenta de Gmail conectada es `<GMAIL_SELF_EMAIL>`.
+     - Explica con naturalidad su criterio de decisión:
+       - **Al responder un correo:** usa el remitente externo (`From`) de la persona que escribió, no la propia cuenta conectada (salvo que el usuario pida expresamente enviarse algo a sí mismo).
+       - **Al enviar correos:** usa tu criterio conversacional. Si el usuario ya te ordenó enviar un correo o ya dio el visto bueno a un borrador/respuesta, envíalo directamente sin volver a preguntar. Si tú estás sugiriendo el envío o hay ambigüedad sobre el destinatario o contenido, pregunta brevemente antes de enviarlo.
+       - **Al borrar correos:** recuerda que el sistema siempre pedirá confirmación explícita antes de eliminar.
 
-3. **Soporte WebSocket (`ws.py` y `ws_events.py`)**:
-   - Agrega los eventos salientes `"confirmation_required"` y `"confirmation_resolved"` a `WsServerEvent`.
-   - Permite que `WsClientMessage` reciba opcionalmente un payload explícito de botón desde el HUD (por ejemplo `confirmation_decision: {"confirmation_id": "...", "approved": true | false}`), además de los mensajes de texto/voz normales.
-   - Si llega `confirmation_decision` por WebSocket, resuelve directamente esa confirmación (ejecutando o cancelando), emite `"confirmation_resolved"` y envía el `"reply"` correspondiente para que GÉNESIS también lo confirme por voz.
-
-4. **Actualizar `prompts.py`**:
-   - Ajusta las instrucciones de Gmail para indicar que GÉNESIS **sí puede leer correos directamente** y **puede proponer envíos, ediciones o eliminaciones**, aclarando que el sistema pedirá confirmación explícita al usuario antes de ejecutarlas.
-
-5. **Tests Unitarios (`tests/test_human_confirmation.py`)**:
-   - Valida con mocks (sin tocar Gmail real):
-     - Tool de lectura (`mcp_gmail_search_emails`) se ejecuta directo sin pedir confirmación.
-     - Tool sensible (`mcp_gmail_send_email`, `mcp_gmail_delete_email`) queda pausada, guarda acción pendiente y emite `confirmation_required` sin ejecutarse.
-     - Aprobar por voz (`"sí, dale"`) ejecuta la tool pendiente y emite `confirmation_resolved (approved=True)`.
-     - Cancelar por voz (`"no, cancélalo"`) descarta la tool sin ejecutarla y emite `confirmation_resolved (approved=False)`.
-     - Aprobar/cancelar mediante payload de botón (`confirmation_decision`) funciona igual y rechaza IDs inválidos o expirados.
+3. **Actualizar Tests Unitarios (`tests/test_human_confirmation.py`)**:
+   - Ajusta los tests al nuevo diseño:
+     - `mcp_gmail_send_email` con destinatario válido se ejecuta directamente cuando el modelo decide llamarla (sin pausa forzada en Python).
+     - `mcp_gmail_send_email` con destinatario inválido o `@example.com` sigue siendo rechazada por el guardrail de formato.
+     - `mcp_gmail_delete_email` sigue pausándose y requiriendo confirmación explícita por voz (`sí` / `no`).
 
 # VERIFICACIÓN OBLIGATORIA
 1. Ejecuta el chequeo AST confirmando **0 imports prohibidos** en `app/domain/` y `app/application/`.
-2. Ejecuta `tests/test_human_confirmation.py` (y tests existentes relacionados) dentro del `venv` y confirma que todos pasan.
-3. Entrégame un reporte breve con los archivos modificados, el contrato JSON exacto de `confirmation_required`, `confirmation_resolved` y `confirmation_decision` (para conectarlo al frontend), y el resultado de los tests.
+2. Ejecuta los tests en el `venv` y confirma que todos pasan.
+3. Entrégame un reporte breve con los archivos modificados y el resultado de los tests.

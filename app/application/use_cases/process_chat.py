@@ -1,4 +1,7 @@
+import copy
+import json
 import re
+import time
 from typing import Any
 import unicodedata
 
@@ -16,13 +19,179 @@ from app.domain.ports.skills import SkillContext, SkillRegistryPort
 
 CONFIRMATION_REQUIRED_TOOLS: frozenset[str] = frozenset(
     {
-        "mcp_gmail_send_email",
         "mcp_gmail_delete_email",
         "mcp_gmail_batch_delete_emails",
-        "mcp_gmail_modify_email",
-        "mcp_gmail_batch_modify_emails",
     }
 )
+
+GMAIL_RECIPIENT_GUARD_TOOLS: frozenset[str] = frozenset(
+    {
+        "mcp_gmail_send_email",
+        "mcp_gmail_draft_email",
+    }
+)
+
+GMAIL_READ_CACHE_TOOLS: frozenset[str] = frozenset(
+    {
+        "mcp_gmail_search_emails",
+        "mcp_gmail_read_email",
+        "mcp_gmail_list_email_labels",
+    }
+)
+GMAIL_READ_CACHE_TTL_SECONDS: float = 90.0
+GMAIL_MAX_OUTPUT_CHARS: int = 2500
+GMAIL_TRUNCATION_SUFFIX: str = "...[contenido truncado]"
+
+_GMAIL_READ_CACHE: dict[tuple[str, str, str], tuple[float, dict[str, Any]]] = {}
+
+
+def clear_gmail_read_cache() -> None:
+    _GMAIL_READ_CACHE.clear()
+
+
+def _normalize_tool_args_key(arguments: dict[str, Any] | None) -> str:
+    try:
+        return json.dumps(
+            arguments or {},
+            sort_keys=True,
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+    except TypeError:
+        return str(sorted((arguments or {}).items()))
+
+
+def _truncate_text(text: str, max_chars: int = GMAIL_MAX_OUTPUT_CHARS) -> str:
+    if len(text) <= max_chars:
+        return text
+    cutoff = max(0, max_chars - len(GMAIL_TRUNCATION_SUFFIX))
+    return f"{text[:cutoff].rstrip()}{GMAIL_TRUNCATION_SUFFIX}"
+
+
+def _compact_gmail_value(value: Any, max_chars: int) -> Any:
+    if isinstance(value, str):
+        return _truncate_text(value, max_chars)
+    if isinstance(value, list):
+        return [_compact_gmail_value(item, max_chars) for item in value]
+    if isinstance(value, dict):
+        return {
+            key: _compact_gmail_value(val, max_chars)
+            for key, val in value.items()
+        }
+    return value
+
+
+def _compact_gmail_read_result(
+    result: dict[str, Any],
+    max_chars: int = GMAIL_MAX_OUTPUT_CHARS,
+) -> dict[str, Any]:
+    compacted = _compact_gmail_value(result, max_chars)
+    if not isinstance(compacted, dict):
+        return {"result": _truncate_text(str(compacted), max_chars)}
+    return compacted
+
+
+def _get_cached_gmail_read(
+    session_id: str,
+    tool_name: str,
+    arguments: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    cache_key = (session_id, tool_name, _normalize_tool_args_key(arguments))
+    entry = _GMAIL_READ_CACHE.get(cache_key)
+    if entry is None:
+        return None
+    stored_at, payload = entry
+    if (time.monotonic() - stored_at) > GMAIL_READ_CACHE_TTL_SECONDS:
+        _GMAIL_READ_CACHE.pop(cache_key, None)
+        return None
+    return copy.deepcopy(payload)
+
+
+def _set_cached_gmail_read(
+    session_id: str,
+    tool_name: str,
+    arguments: dict[str, Any] | None,
+    payload: dict[str, Any],
+) -> None:
+    if payload.get("error"):
+        return
+    cache_key = (session_id, tool_name, _normalize_tool_args_key(arguments))
+    _GMAIL_READ_CACHE[cache_key] = (time.monotonic(), copy.deepcopy(payload))
+
+_FORBIDDEN_EMAIL_DOMAINS: frozenset[str] = frozenset(
+    {
+        "example.com",
+        "example.org",
+        "example.net",
+        "test.com",
+        "localhost",
+        "invalid",
+    }
+)
+
+_EMAIL_ADDRESS_RE = re.compile(
+    r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$"
+)
+_ANGLE_BRACKET_EMAIL_RE = re.compile(r"<([^<>]+)>")
+
+
+def _extract_recipient_list(raw_value: Any) -> list[str]:
+    if raw_value is None:
+        return []
+    if isinstance(raw_value, str):
+        parts = re.split(r"[,;]", raw_value)
+        return [p.strip() for p in parts if p.strip()]
+    if isinstance(raw_value, list):
+        items: list[str] = []
+        for entry in raw_value:
+            if isinstance(entry, str) and entry.strip():
+                items.extend(
+                    p.strip() for p in re.split(r"[,;]", entry) if p.strip()
+                )
+        return items
+    return [str(raw_value).strip()] if str(raw_value).strip() else []
+
+
+def _validate_single_email(raw_email: str) -> str | None:
+    candidate = raw_email.strip()
+    match = _ANGLE_BRACKET_EMAIL_RE.search(candidate)
+    if match:
+        candidate = match.group(1).strip()
+
+    if not candidate or "@" not in candidate or not _EMAIL_ADDRESS_RE.match(candidate):
+        return (
+            f"La dirección de correo '{raw_email}' no tiene un formato válido con '@' y dominio real."
+        )
+
+    domain = candidate.rsplit("@", 1)[1].lower()
+    if domain in _FORBIDDEN_EMAIL_DOMAINS or any(
+        domain.endswith(f".{blocked}") for blocked in _FORBIDDEN_EMAIL_DOMAINS
+    ):
+        return (
+            f"La dirección de correo '{raw_email}' usa un dominio ficticio o reservado ({domain})."
+        )
+    return None
+
+
+def _validate_gmail_recipients(arguments: dict[str, Any]) -> str | None:
+    args = arguments or {}
+    to_recipients = _extract_recipient_list(args.get("to"))
+    if not to_recipients:
+        return (
+            "Falta una dirección de destinatario válida en 'to'. "
+            "Busca primero la dirección real con mcp_gmail_search_emails o mcp_gmail_read_email, "
+            "o pídele la dirección exacta al usuario."
+        )
+
+    for field in ("to", "cc", "bcc"):
+        for addr in _extract_recipient_list(args.get(field)):
+            err = _validate_single_email(addr)
+            if err is not None:
+                return (
+                    f"{err} No inventes ni supongas direcciones: busca el correo real con "
+                    "mcp_gmail_search_emails o mcp_gmail_read_email, o pídele la dirección exacta al usuario."
+                )
+    return None
 
 _AFFIRMATIVE_WORDS: frozenset[str] = frozenset(
     {
@@ -36,6 +205,9 @@ _AFFIRMATIVE_WORDS: frozenset[str] = frozenset(
         "adelante",
         "enviar",
         "envialo",
+        "enviarlo",
+        "procede",
+        "proceder",
         "borrar",
         "borralo",
         "ok",
@@ -57,7 +229,19 @@ _NEGATIVE_WORDS: frozenset[str] = frozenset(
         "olvidalo",
         "rechazar",
         "rechazo",
+        "espera",
+        "cambialo",
+        "cambia",
     }
+)
+
+_NEGATIVE_PHRASES: tuple[str, ...] = (
+    "mejor no",
+    "dejalo asi",
+    "no lo envies",
+    "no envies",
+    "no borrar",
+    "no lo borres",
 )
 
 
@@ -70,13 +254,68 @@ def _normalize_text(text: str) -> str:
     return re.sub(r"\s+", " ", cleaned).strip()
 
 
+def _collapse_whisper_repetitions(message: str) -> str:
+    """Colapsa cláusulas o frases repetidas consecutivas típicas de Whisper."""
+    raw_clauses = re.split(r"[.!?\n;]+", message)
+    unique_clauses: list[str] = []
+    for clause in raw_clauses:
+        norm = _normalize_text(clause)
+        if not norm:
+            continue
+        if unique_clauses:
+            prev = unique_clauses[-1]
+            # Si la cláusula actual repite o está contenida en la anterior (o viceversa)
+            if norm == prev or norm in prev:
+                continue
+            if prev in norm:
+                unique_clauses[-1] = norm
+                continue
+        unique_clauses.append(norm)
+
+    if not unique_clauses:
+        return ""
+
+    # Colapsar n-gramas repetidos consecutivos dentro de la frase combinada
+    tokens = " ".join(unique_clauses).split()
+    changed = True
+    while changed:
+        changed = False
+        max_n = min(6, len(tokens) // 2)
+        for n in range(max_n, 0, -1):
+            i = 0
+            collapsed: list[str] = []
+            while i < len(tokens):
+                if (
+                    i + 2 * n <= len(tokens)
+                    and tokens[i : i + n] == tokens[i + n : i + 2 * n]
+                ):
+                    collapsed.extend(tokens[i : i + n])
+                    i += 2 * n
+                    while (
+                        i + n <= len(tokens)
+                        and tokens[i : i + n] == collapsed[-n:]
+                    ):
+                        i += n
+                    changed = True
+                else:
+                    collapsed.append(tokens[i])
+                    i += 1
+            tokens = collapsed
+            if changed:
+                break
+
+    return " ".join(tokens)
+
+
 def _classify_voice_decision(message: str) -> bool | None:
-    normalized = _normalize_text(message)
-    if not normalized:
+    collapsed = _collapse_whisper_repetitions(message)
+    if not collapsed:
         return None
-    tokens = normalized.split()
-    if len(tokens) > 6:
+    tokens = collapsed.split()
+    if len(tokens) > 10:
         return None
+    if any(phrase in collapsed for phrase in _NEGATIVE_PHRASES):
+        return False
     if any(tok in _NEGATIVE_WORDS for tok in tokens):
         return False
     if any(tok in _AFFIRMATIVE_WORDS for tok in tokens):
@@ -190,7 +429,7 @@ class ProcessChatUseCase:
 
         recent_messages = await self._conversation_repo.get_recent_messages(
             session_id=session.id,
-            limit=20,
+            limit=8,
         )
         active_facts = await self._memory_repo.get_active_facts(limit=20)
         memory_context = self._format_memory_context(active_facts)
@@ -215,6 +454,20 @@ class ProcessChatUseCase:
         )
 
         async def execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+            if name in GMAIL_READ_CACHE_TOOLS:
+                cached = _get_cached_gmail_read(session.id, name, arguments)
+                if cached is not None:
+                    return cached
+
+            if name in GMAIL_RECIPIENT_GUARD_TOOLS:
+                validation_error = _validate_gmail_recipients(arguments)
+                if validation_error is not None:
+                    return {
+                        "error": validation_error,
+                        "status": "invalid_recipient",
+                        "tool_name": name,
+                    }
+
             if (
                 self._confirmation_store is not None
                 and name in CONFIRMATION_REQUIRED_TOOLS
@@ -251,7 +504,11 @@ class ProcessChatUseCase:
                         "Pídele amablemente que apruebe o cancele en pantalla o diciendo sí o no."
                     ),
                 }
-            return await self._skill_registry.execute(name, skill_context, arguments)
+            result = await self._skill_registry.execute(name, skill_context, arguments)
+            if name in GMAIL_READ_CACHE_TOOLS and isinstance(result, dict):
+                result = _compact_gmail_read_result(result)
+                _set_cached_gmail_read(session.id, name, arguments, result)
+            return result
 
         llm_reply = await self._llm_provider.generate_reply(
             messages=conversation_payload,
