@@ -1,11 +1,13 @@
 import copy
 import json
+import logging
 import re
 import time
 from typing import Any
 import unicodedata
 
 from app.application.dto.chat_dto import ProcessChatInput, ProcessChatOutput
+from app.application.services.skill_router import select_tools_with_groups
 from app.domain.entities.confirmation import PendingConfirmation
 from app.domain.entities.events import AgentEvent, AgentStatus, EventCallback
 from app.domain.entities.memory import MemoryFactEntity
@@ -17,10 +19,13 @@ from app.domain.ports.repositories import (
 )
 from app.domain.ports.skills import SkillContext, SkillRegistryPort
 
+logger = logging.getLogger(__name__)
+
 CONFIRMATION_REQUIRED_TOOLS: frozenset[str] = frozenset(
     {
         "mcp_gmail_delete_email",
         "mcp_gmail_batch_delete_emails",
+        "os_delete_path",
     }
 )
 
@@ -348,6 +353,10 @@ def _build_confirmation_metadata(
         ids = args.get("messageIds") or args.get("ids") or []
         count = len(ids) if isinstance(ids, list) else 0
         return "Modificar correos", f"Modificar etiquetas de {count} correos."
+    if tool_name == "os_delete_path":
+        target = args.get("path") or "elemento seleccionado"
+        base = args.get("base_location") or "desktop"
+        return "Eliminar archivo o carpeta", f"Eliminar '{target}' en {base}."
     return "Confirmar acción", f"Ejecutar {tool_name}."
 
 
@@ -510,10 +519,28 @@ class ProcessChatUseCase:
                 _set_cached_gmail_read(session.id, name, arguments, result)
             return result
 
+        all_tool_defs = self._skill_registry.list_definitions()
+        has_pending = (
+            self._confirmation_store is not None
+            and self._confirmation_store.get_active(session.id) is not None
+        )
+        selected_tools, active_groups = select_tools_with_groups(
+            user_message=data.message,
+            recent_messages=recent_messages,
+            all_tools=all_tool_defs,
+            has_pending_confirmation=has_pending,
+        )
+        logger.debug(
+            "SkillRouter: %d/%d tools activas [%s]",
+            len(selected_tools),
+            len(all_tool_defs),
+            ", ".join(active_groups) if active_groups else "ninguna",
+        )
+
         llm_reply = await self._llm_provider.generate_reply(
             messages=conversation_payload,
             memory_context=memory_context,
-            tools=self._skill_registry.list_definitions(),
+            tools=selected_tools,
             tool_executor=execute_tool,
             on_event=emit if on_event is not None else None,
         )

@@ -24,6 +24,15 @@ from app.infrastructure.skills.sandbox_fs_skills import (
 )
 from app.infrastructure.skills.system_info_skill import SystemInfoSkill
 from app.infrastructure.skills.web_search_skill import WebSearchSkill
+from app.infrastructure.tools import (
+    BrowserOpenUrlSkill,
+    BrowserPlayYoutubeSkill,
+    OsCreateFolderSkill,
+    OsDeletePathSkill,
+    OsListDirectorySkill,
+    OsOpenInExplorerSkill,
+    OsRenameOrMoveSkill,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -84,9 +93,16 @@ def build_default_registry(genesis_mode: str | None = None) -> SkillRegistry:
         registry.register(OpenUrlSkill())
         registry.register(ListSandboxDirectorySkill())
         registry.register(CreateSandboxItemSkill())
+        registry.register(OsCreateFolderSkill())
+        registry.register(OsListDirectorySkill())
+        registry.register(OsRenameOrMoveSkill())
+        registry.register(OsOpenInExplorerSkill())
+        registry.register(OsDeletePathSkill())
+        registry.register(BrowserOpenUrlSkill())
+        registry.register(BrowserPlayYoutubeSkill())
         logger.info(
             "Skills de control local del PC activadas (GENESIS_MODE=local): "
-            "open_application, open_url, list_sandbox_directory, create_sandbox_item."
+            "os_files, browser_media, open_application, open_url y sandbox_fs."
         )
     else:
         logger.info(

@@ -1,0 +1,235 @@
+from __future__ import annotations
+
+import re
+from typing import Any
+import unicodedata
+
+_CORE_TOOLS: frozenset[str] = frozenset(
+    {
+        "save_memory_fact",
+        "delete_memory_fact",
+        "get_system_info",
+    }
+)
+
+_OS_FILES_TOOLS: frozenset[str] = frozenset(
+    {
+        "os_create_folder",
+        "os_list_directory",
+        "os_rename_or_move",
+        "os_open_in_explorer",
+        "os_delete_path",
+        "list_sandbox_directory",
+        "create_sandbox_item",
+    }
+)
+
+_BROWSER_MEDIA_TOOLS: frozenset[str] = frozenset(
+    {
+        "browser_open_url",
+        "browser_play_youtube",
+        "open_url",
+        "open_application",
+    }
+)
+
+_WEB_SEARCH_TOOLS: frozenset[str] = frozenset({"web_search"})
+
+_GMAIL_KEYWORDS: tuple[str, ...] = (
+    "correo",
+    "correos",
+    "email",
+    "emails",
+    "gmail",
+    "bandeja",
+    "remitente",
+    "borrador",
+    "borradores",
+    "asunto",
+    "mensaje enviado",
+    "protocolo_bienvenida",
+)
+
+_OS_FILES_KEYWORDS: tuple[str, ...] = (
+    "carpeta",
+    "carpetas",
+    "directorio",
+    "directorios",
+    "archivo",
+    "archivos",
+    "escritorio",
+    "desktop",
+    "documentos",
+    "descargas",
+    "explorador",
+    "renombrar",
+    "renombra",
+    "mover",
+    "mueve",
+    "borrar archivo",
+    "borrar carpeta",
+    "elimina la carpeta",
+    "eliminar carpeta",
+    "elimina el archivo",
+)
+
+_BROWSER_MEDIA_KEYWORDS: tuple[str, ...] = (
+    "youtube",
+    "video",
+    "videos",
+    "musica",
+    "cancion",
+    "canciones",
+    "reproducir",
+    "reproduce",
+    "pon ",
+    "ponme",
+    "navegador",
+    "brave",
+    "chrome",
+    "edge",
+    "abrir pagina",
+    "abre la pagina",
+    "pagina web",
+    "sitio web",
+    "link",
+    "enlace",
+    "url",
+    "http",
+    ".com",
+    ".org",
+    ".net",
+)
+
+_WEB_SEARCH_KEYWORDS: tuple[str, ...] = (
+    "clima",
+    "tiempo",
+    "temperatura",
+    "noticias",
+    "noticia",
+    "busca",
+    "buscar",
+    "investiga",
+    "internet",
+    "precio",
+    "hoy",
+    "quien es",
+    "que es",
+    "protocolo_bienvenida",
+)
+
+
+def _normalize(text: str) -> str:
+    decomposed = unicodedata.normalize("NFD", text.lower())
+    without_accents = "".join(
+        ch for ch in decomposed if unicodedata.category(ch) != "Mn"
+    )
+    cleaned = re.sub(r"[^\w\s./:-]", " ", without_accents)
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def _extract_tool_name(tool: Any) -> str:
+    if isinstance(tool, dict):
+        if "name" in tool:
+            return str(tool["name"])
+        fn = tool.get("function")
+        if isinstance(fn, dict) and "name" in fn:
+            return str(fn["name"])
+        return ""
+    return str(getattr(tool, "name", "") or "")
+
+
+def _extract_message_content(msg: Any) -> str:
+    if isinstance(msg, dict):
+        return str(msg.get("content", "") or "")
+    return str(getattr(msg, "content", "") or "")
+
+
+def classify_tool_group(tool_name: str) -> str:
+    name = (tool_name or "").strip()
+    if name.startswith("mcp_gmail_"):
+        return "gmail"
+    if name in _OS_FILES_TOOLS:
+        return "os_files"
+    if name in _BROWSER_MEDIA_TOOLS:
+        return "browser_media"
+    if name in _WEB_SEARCH_TOOLS:
+        return "web_search"
+    if name in _CORE_TOOLS:
+        return "core"
+    return "other"
+
+
+def _matches_any(normalized_text: str, keywords: tuple[str, ...]) -> bool:
+    padded = f" {normalized_text} "
+    for kw in keywords:
+        if kw.endswith(" "):
+            if f" {kw}" in padded:
+                return True
+        elif kw in normalized_text:
+            return True
+    return False
+
+
+def select_tools_with_groups(
+    user_message: str,
+    recent_messages: list[Any],
+    all_tools: list[Any],
+    has_pending_confirmation: bool = False,
+) -> tuple[list[Any], list[str]]:
+    """Selecciona solo los grupos de herramientas relevantes para el turno actual."""
+    if not all_tools:
+        return [], []
+
+    context_parts = [_extract_message_content(m) for m in (recent_messages or [])[-2:]]
+    context_parts.append(user_message or "")
+    combined_norm = _normalize(" ".join(p for p in context_parts if p))
+
+    active_groups: set[str] = {"core"}
+
+    if _matches_any(combined_norm, _GMAIL_KEYWORDS):
+        active_groups.add("gmail")
+
+    if _matches_any(combined_norm, _OS_FILES_KEYWORDS):
+        active_groups.add("os_files")
+
+    if _matches_any(combined_norm, _BROWSER_MEDIA_KEYWORDS):
+        active_groups.add("browser_media")
+
+    specific_activated = bool(
+        active_groups.intersection({"gmail", "os_files", "browser_media"})
+    )
+    if _matches_any(combined_norm, _WEB_SEARCH_KEYWORDS) or not specific_activated:
+        active_groups.add("web_search")
+
+    if has_pending_confirmation:
+        active_groups.update({"gmail", "os_files"})
+
+    selected: list[Any] = []
+    present_groups: list[str] = []
+    seen_groups: set[str] = set()
+
+    for tool in all_tools:
+        group = classify_tool_group(_extract_tool_name(tool))
+        if group in active_groups:
+            selected.append(tool)
+            if group not in seen_groups:
+                seen_groups.add(group)
+                present_groups.append(group)
+
+    return selected, present_groups
+
+
+def select_tools_for_turn(
+    user_message: str,
+    recent_messages: list[Any],
+    all_tools: list[Any],
+    has_pending_confirmation: bool = False,
+) -> list[Any]:
+    selected, _ = select_tools_with_groups(
+        user_message=user_message,
+        recent_messages=recent_messages,
+        all_tools=all_tools,
+        has_pending_confirmation=has_pending_confirmation,
+    )
+    return selected

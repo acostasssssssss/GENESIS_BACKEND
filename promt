@@ -1,81 +1,90 @@
-1
 # ROL Y CONTEXTO
 Actúa como un Arquitecto Backend Senior especialista en Python 3.12, FastAPI y Clean Architecture en:
 `C:\Users\carlos\Desktop\404-API-PY\GENESIS\GENESIS_BACKEND`
 
-Ejecutaremos la **Fase 11 — Lote 11.3A** para corregir tres puntos detectados en pruebas reales:
-1. Mejorar drásticamente la detección de la palabra clave `"Génesis"` en Vosk usando gramática restringida y diagnóstico de audio.
-2. Evitar que GÉNESIS genere o lea emojis en voz alta.
-3. Evitar el `TimeoutError` al conectar el servidor MCP `gmail` durante el arranque.
+Ejecutaremos la **Fase 12 — Lote 12.1**:
+1. Implementar un **Skill Router** modular para inyectar en cada turno únicamente los grupos de herramientas relevantes para la petición del usuario (reduciendo el consumo de tokens por minuto en Groq).
+2. Implementar la skill **`os_files`** (crear carpetas en Escritorio/Documentos/rutas permitidas, listar, renombrar/mover, abrir en el Explorador de Windows, y borrado protegido por confirmación por voz).
+3. Implementar la skill **`browser_media`** (abrir URLs y buscar/reproducir videos de YouTube en el navegador específico solicitado: Brave, Chrome, Edge o predeterminado).
 
 # REGLA ESTRICTA DE ALCANCE
 - **REGLA DE DEPENDENCIA ESTRICTA:** `app/domain/` y `app/application/` deben mantener **0 imports externos** (solo stdlib y módulos internos).
-- **NO** toques `alembic/`, modelos ORM ni `openai_compatible_adapter.py`.
+- **NO** toques `alembic/`, modelos ORM, `mcp_servers.json`, `wake_word_adapter.py` ni `openai_compatible_adapter.py`.
+- **NO** instales paquetes pip nuevos salvo que sea estrictamente necesario (usa stdlib `pathlib`, `os`, `shutil`, `subprocess`, `urllib.parse` y `httpx` que ya está instalado).
 - Inspecciona primero:
-  - `app/infrastructure/voice/wake_word_adapter.py`
-  - `app/presentation/api/routers/wake_ws.py`
+  - `app/application/use_cases/process_chat.py`
   - `app/infrastructure/config/prompts.py`
-  - Los archivos de TTS en `app/infrastructure/voice/` o `app/presentation/api/routers/voice.py` (donde se sintetiza la voz)
-  - `app/infrastructure/mcp/bridge.py` y `mcp_servers.json`
-  - `tests/test_wake_word.py`
+  - El registro actual de herramientas en `app/infrastructure/tools/` (y cómo se inyectan en `main.py` / `dependencies.py`) para seguir exactamente el mismo patrón e interfaces de herramientas existentes sin duplicar ni romper las actuales.
+  - `tests/`
 
 # TAREAS A IMPLEMENTAR
 
-1. **Vosk con gramática enfocada para `"Génesis"` (`wake_word_adapter.py`)**:
-   - Al crear `KaldiRecognizer` en `WakeWordSession`, pasa una gramática JSON restringida construida a partir de `WAKE_WORDS` más variantes comunes y `[unk]` (token obligatorio de Vosk para descartar el resto del habla), por ejemplo:
-     `json.dumps(["génesis", "genesis", "oye génesis", "oye genesis", "hola génesis", "hola genesis", "[unk]"], ensure_ascii=False)`
-   - Configura `recognizer.SetWords(False)` y procesa tanto `PartialResult()` como `Result()` (ignorando `[unk]` vacío).
-   - Agrega un log `DEBUG` ligero cuando Vosk produzca un texto parcial/final distinto de vacío y distinto de `"[unk]"` (y un log `INFO` claro cuando se dispare `wake_detected`), para poder diagnosticar fácilmente si el audio llega bien desde el micrófono.
+1. **Skill Router modular (`app/application/services/skill_router.py` — 0 imports externos)**:
+   - Crea una función/servicio puro `select_tools_for_turn(user_message: str, recent_messages: list, all_tools: list, has_pending_confirmation: bool = False) -> list`:
+     - Clasifica las herramientas disponibles en grupos (skills) por nombre/prefijo:
+       - `core`: herramientas siempre livianas si existen (ej. memoria/hora) o ninguna pesada.
+       - `gmail`: todas las `mcp_gmail_*`.
+       - `web_search`: búsqueda web (`web_search` / Tavily).
+       - `os_files`: herramientas de archivos y carpetas (`os_create_folder`, `os_list_directory`, `os_rename_or_move`, `os_open_in_explorer`, `os_delete_path`).
+       - `browser_media`: herramientas de navegador y YouTube (`browser_open_url`, `browser_play_youtube`).
+       - `other`: cualquier otra herramienta existente que no encaje arriba.
+     - Evalúa `user_message` + los últimos 2 mensajes de `recent_messages` (normalizados en minúsculas y sin tildes) para mantener continuidad en turnos de seguimiento (ej. *"responde ese"*, *"ábrela"*, *"bórrala"*).
+     - Reglas de selección:
+       - Incluye `gmail` **solo** si el texto menciona correo, email, gmail, bandeja, remitente, borrador, asunto, mensaje enviado o `[PROTOCOLO_BIENVENIDA]`.
+       - Incluye `os_files` si menciona carpeta, directorio, archivo, escritorio, desktop, documentos, descargas, explorador, renombrar, mover, borrar archivo/carpeta.
+       - Incluye `browser_media` si menciona youtube, video, musica, canción, reproducir, pon/ponme, navegador, brave, chrome, edge, abrir página/web/link/url.
+       - Incluye `web_search` si menciona clima, tiempo, noticias, busca/buscar, investiga, internet, precio, hoy, quién/qué es, `[PROTOCOLO_BIENVENIDA]`, o cuando no se haya activado ninguna otra skill específica (para consultas generales).
+       - Si `has_pending_confirmation` es `True`, conserva las herramientas necesarias para resolver la confirmación.
+     - Agrega un log `DEBUG` en `process_chat.py` indicando qué skills/cantidad de herramientas se inyectaron en el turno (ej. `"SkillRouter: 3/18 tools activas [os_files]"`).
 
-2. **Eliminar emojis en respuestas habladas (`prompts.py` y capa TTS)**:
-   - En `prompts.py`: indica explícitamente dentro de la personalidad/estilo de GÉNESIS que **no use emojis** en sus respuestas (texto limpio, natural y pensado para ser leído en voz alta).
-   - En el servicio/endpoint de TTS del backend (si el TTS se genera en backend): crea una función pura `sanitize_text_for_tts(text: str) -> str` que elimine todos los emojis Unicode (rangos de emoticones, símbolos pictográficos, dingbats, variation selectors `\ufe0f`, ZWJ `\u200d`) y limpie espacios sobrantes antes de sintetizar el audio.
+2. **Skill `os_files` (`app/infrastructure/tools/os_files_tools.py`)**:
+   - Helper seguro para resolver carpetas base de Windows:
+     - `desktop`: detecta `~/Desktop`, `~/OneDrive/Desktop` o `~/OneDrive/Escritorio` (usando el que exista realmente en el equipo del usuario).
+     - `documents`: `~/Documents` / `~/OneDrive/Documents`.
+     - `downloads`: `~/Downloads`.
+     - `custom`: ruta absoluta válida dentro del perfil del usuario o unidad permitida.
+   - Guardrail de seguridad: **bloquear siempre** operaciones de escritura/renombrado/borrado sobre rutas críticas del sistema (`C:\`, `C:\Windows`, `C:\Program Files`, `C:\Program Files (x86)`, `C:\ProgramData`, raíz del perfil de usuario).
+   - Herramientas a registrar (siguiendo el formato exacto del registro de tools del proyecto):
+     1. `os_create_folder(folder_name: str, base_location: str = "desktop")`: crea la carpeta (con `parents=True, exist_ok=True`) y devuelve la ruta real creada.
+     2. `os_list_directory(path: str = "", base_location: str = "desktop", max_items: int = 30)`: lista carpetas y archivos de forma compacta (para no inflar tokens).
+     3. `os_rename_or_move(source: str, destination: str, base_location: str = "desktop")`: renombra o mueve un archivo/carpeta dentro de rutas permitidas.
+     4. `os_open_in_explorer(path: str = "", base_location: str = "desktop")`: abre la carpeta en el Explorador de Windows (`os.startfile` / `explorer`).
+     5. `os_delete_path(path: str, base_location: str = "desktop")`: elimina un archivo o carpeta. **OBLIGATORIO:** agregar `os_delete_path` a `CONFIRMATION_REQUIRED_TOOLS` en `process_chat.py` para que siempre pida confirmación explícita por voz (`sí` / `no`) antes de borrar nada.
 
-3. **Aumentar tolerancia de arranque en MCP `gmail` (`app/infrastructure/mcp/bridge.py`)**:
-   - Revisa el timeout actual de conexión/inicialización (`asyncio.wait_for` o similar) en `bridge.py`.
-   - Súbelo a **`40.0` segundos** (o configurable vía `settings` con default `40.0`) para absorber arranques en frío de `npx`/Node en Windows.
-   - Agrega **1 reintento automático** tras `2.0 s` si falla por `TimeoutError`, registrando en el log el tiempo transcurrido y el detalle del error para diagnóstico si vuelve a fallar.
+3. **Skill `browser_media` (`app/infrastructure/tools/browser_media_tools.py`)**:
+   - Detector de ejecutables de navegadores en Windows (`brave`, `chrome`, `edge`, `default`):
+     - Busca en `shutil.which(...)` y rutas estándar de Windows (`%PROGRAMFILES%`, `%PROGRAMFILES(X86)%`, `%LOCALAPPDATA%`), por ejemplo:
+       - Brave: `BraveSoftware\Brave-Browser\Application\brave.exe`
+       - Chrome: `Google\Chrome\Application\chrome.exe`
+       - Edge: `Microsoft\Edge\Application\msedge.exe`
+     - Si el navegador pedido no está instalado, usa el navegador predeterminado (`webbrowser.open`) e informa claramente cuál se abrió.
+   - Herramientas a registrar:
+     1. `browser_open_url(url: str, browser: str = "default")`: valida que tenga esquema `http://` o `https://` (si falta, antepone `https://`) y abre la URL en el navegador elegido usando `subprocess.Popen` (sin bloquear el servidor).
+     2. `browser_play_youtube(query: str, browser: str = "default", direct_play: bool = True)`:
+        - Si `direct_play` es `True`, hace una consulta ligera con `httpx` (timeout 5 s) a `https://www.youtube.com/results?search_query=...` y extrae el primer `videoId` válido (`watch?v=...`) para abrir directamente el video en reproducción.
+        - Si falla o no encuentra `videoId`, hace fallback limpio a la URL de resultados de búsqueda de YouTube.
+        - Abre la URL en el navegador solicitado (`brave`, `chrome`, `edge` o `default`) y devuelve qué video/búsqueda se abrió y en qué navegador.
 
-4. **Tests Unitarios (`tests/test_wake_word.py`)**:
-   - Agrega tests verificando:
-     - La construcción de la gramática JSON de Vosk incluye `"[unk]"` y las palabras clave normalizadas.
-     - `sanitize_text_for_tts("¡Buenos días, Carlos! 🎉🚀")` devuelve `"¡Buenos días, Carlos!"` sin emojis.
-     - `prompts.py` incluye la instrucción de no usar emojis.
+4. **Registro y `prompts.py`**:
+   - Registra las herramientas de `os_files` y `browser_media` en el contenedor/registro de herramientas del backend y conecta el `SkillRouter` en `process_chat.py`.
+   - Añade en `prompts.py` una nota **muy breve** (2–3 líneas para no inflar tokens) indicando que GÉNESIS puede gestionar carpetas/archivos locales (con confirmación obligatoria antes de borrar) y abrir páginas o reproducir YouTube en el navegador que el usuario indique (Brave, Chrome, Edge).
+
+5. **Tests Unitarios (`tests/test_skill_router_and_desktop_skills.py`)**:
+   - Verifica `SkillRouter`:
+     - Pregunta de clima (`"¿cómo está el clima en Montería?"`) NO incluye herramientas `mcp_gmail_*`.
+     - Pregunta de correo (`"revisa mis correos"`) SÍ incluye `mcp_gmail_*`.
+     - Orden de carpeta (`"crea una carpeta en el escritorio"`) incluye `os_files` y excluye `mcp_gmail_*`.
+     - Orden de YouTube (`"pon música en YouTube en Brave"`) incluye `browser_media`.
+     - Turno de seguimiento (`"ábrela"` tras crear carpeta) conserva `os_files`.
+   - Verifica `os_files`:
+     - Crea, lista y renombra carpetas en un directorio temporal (`tmp_path` / `tempfile`).
+     - Rechaza rutas protegidas del sistema (`C:\Windows`).
+     - `os_delete_path` está incluida en `CONFIRMATION_REQUIRED_TOOLS` y exige confirmación antes de ejecutarse.
+   - Verifica `browser_media` (mockeando `subprocess.Popen` y `httpx`):
+     - Normaliza URLs sin `https://`.
+     - Extrae `videoId` y arma `https://www.youtube.com/watch?v=...`, y hace fallback a búsqueda si falla la petición HTTP.
 
 # VERIFICACIÓN OBLIGATORIA
 1. Ejecuta el chequeo AST confirmando **0 imports prohibidos** en `app/domain/` y `app/application/`.
 2. Ejecuta toda la suite de tests en el `venv` y confirma que todos pasan.
-3. Entrégame un reporte breve con los archivos modificados y el timeout anterior vs. nuevo de MCP `gmail`.
-
-2
-
-# ROL Y CONTEXTO
-Actúa como un Arquitecto Frontend Senior especialista en React 19, TypeScript y Web Audio API en:
-`C:\Users\carlos\Desktop\404-API-PY\GENESIS\GENESIS_FRONTEND`
-
-Ejecutaremos la **Fase 11 — Lote 11.3B**:
-1. Revisar y afinar el pipeline de audio PCM 16 kHz en `useGenesisStandby.ts` para asegurar que Vosk reciba señal limpia y con volumen adecuado al decir `"Génesis"`.
-2. Filtrar emojis antes de reproducir voz en el frontend (en caso de usar Web Speech API o cualquier síntesis local).
-
-# REGLA ESTRICTA DE ALCANCE
-- **NO** toques `src-tauri/`, `HoloCore.tsx`, `holoTheme.ts`, `clapDetector.ts` (el doble aplauso ya funciona bien), `MemoryDrawer.tsx` ni `CommandConsole.tsx`.
-- Inspecciona primero:
-  - `src/application/hooks/useGenesisStandby.ts`
-  - El archivo donde se reproduce el TTS (ej. `src/application/hooks/useGenesisVoice.ts` o servicio TTS en `src/infrastructure/`).
-
-# TAREAS A IMPLEMENTAR
-
-1. **Afinar captura PCM 16 kHz para Vosk (`useGenesisStandby.ts`)**:
-   - Verifica cómo se convierte el `Float32Array` del `AudioContext` (normalmente 44.1 kHz o 48 kHz) a `Int16Array` de 16 kHz:
-     - Usa promedio por ventana (*boxcar averaging*) en lugar de simplemente saltar muestras, para evitar *aliasing* que distorsiona la voz en Vosk.
-     - Asegura que los bytes enviados por `/ws/wake` sean **Little-Endian Int16** puros (`int16Buffer.buffer`).
-     - Aplica una ganancia suave con *soft-clipping* (`Math.max(-1, Math.min(1, sample * 1.4))`) si la señal entra baja, sin saturar.
-     - Verifica que `ws.readyState === WebSocket.OPEN` y que los bloques se envíen aproximadamente cada `128–250 ms` (~2048–4096 muestras a 16 kHz) para respuesta ágil.
-     - Agrega un `console.debug` discreto al recibir `ready` y `wake_detected` desde `/ws/wake` para facilitar verificación en DevTools si hace falta.
-
-2. **Sanitizar emojis antes de hablar (hook/servicio TTS en Frontend)**:
-   - Si el frontend envía texto a `window.speechSynthesis` o al endpoint TTS, aplica un helper `stripEmojisForSpeech(text: string): string` usando regex Unicode (`/\p{Extended_Pictographic}|\uFE0F|\u200D/gu`) antes de hablar, manteniendo el texto original intacto en la consola visual si hiciera falta.
-
-# VERIFICACIÓN OBLIGATORIA
-1. Ejecuta `npx tsc --noEmit && npm run build` y confirma **0 errores**.
-2. Entrégame un reporte breve indicando qué fallaba o se mejoró en el downsampler PCM y dónde se aplicó el filtro de emojis.
+3. Entrégame un reporte breve con los archivos creados/modificados, el total de tests pasando y qué navegadores detectó instalados en este equipo.

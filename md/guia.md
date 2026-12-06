@@ -109,6 +109,12 @@ Lote 10.3C — Precisión Gmail + Whisper + Validación)
 Lote 11.1 — Wake Word Offline Vosk + Protocolo Diario Libre)
 Lote 11.2 — Modo Standby: "Génesis" + Doble Aplauso + Despertar Tauri)
 
+Lote 12.1 — Skill Router + os_files + browser_media: Dejamos montada la arquitectura modular (ahorrando tokens en Groq desde ya) y estrenas de inmediato creación de carpetas y YouTube en Brave/Chrome.
+
+Lote 12.2 — dev_console (Registro de proyectos + CMD + Gemini CLI): El núcleo más potente para tu flujo diario de desarrollo.
+
+Lote 12.3 — screen_vision: Captura y comprensión de pantalla bajo demanda.
+
 ------------------------------------------------------------------------------------------
 
 Esta segunda dirección se acerca mucho más a lo que describes: GÉNESIS como una presencia holográfica, no como un software tradicional.
