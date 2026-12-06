@@ -2,89 +2,70 @@
 Actúa como un Arquitecto Backend Senior especialista en Python 3.12, FastAPI y Clean Architecture en:
 `C:\Users\carlos\Desktop\404-API-PY\GENESIS\GENESIS_BACKEND`
 
-Ejecutaremos la **Fase 12 — Lote 12.1**:
-1. Implementar un **Skill Router** modular para inyectar en cada turno únicamente los grupos de herramientas relevantes para la petición del usuario (reduciendo el consumo de tokens por minuto en Groq).
-2. Implementar la skill **`os_files`** (crear carpetas en Escritorio/Documentos/rutas permitidas, listar, renombrar/mover, abrir en el Explorador de Windows, y borrado protegido por confirmación por voz).
-3. Implementar la skill **`browser_media`** (abrir URLs y buscar/reproducir videos de YouTube en el navegador específico solicitado: Brave, Chrome, Edge o predeterminado).
+Ejecutaremos la **Fase 12 — Lote 12.2: Skill `dev_console` (Proyectos en Memoria + Consola + Puente con Agente CLI `ag` / `ag -c`)**.
 
 # REGLA ESTRICTA DE ALCANCE
 - **REGLA DE DEPENDENCIA ESTRICTA:** `app/domain/` y `app/application/` deben mantener **0 imports externos** (solo stdlib y módulos internos).
 - **NO** toques `alembic/`, modelos ORM, `mcp_servers.json`, `wake_word_adapter.py` ni `openai_compatible_adapter.py`.
-- **NO** instales paquetes pip nuevos salvo que sea estrictamente necesario (usa stdlib `pathlib`, `os`, `shutil`, `subprocess`, `urllib.parse` y `httpx` que ya está instalado).
+- **NO** instales paquetes pip nuevos (usa únicamente stdlib: `subprocess`, `asyncio`, `shutil`, `pathlib`, `re`, `json`, `os`).
 - Inspecciona primero:
+  - Cómo funciona la memoria actual del proyecto (categoría `proyecto`, repositorio y herramientas de memoria existentes) para **reutilizarla** y no crear una base de datos paralela.
+  - `app/infrastructure/config/settings.py`, `.env` y `.env.example`
+  - `app/application/services/skill_router.py`
   - `app/application/use_cases/process_chat.py`
+  - `app/infrastructure/skills/registry.py`
   - `app/infrastructure/config/prompts.py`
-  - El registro actual de herramientas en `app/infrastructure/tools/` (y cómo se inyectan en `main.py` / `dependencies.py`) para seguir exactamente el mismo patrón e interfaces de herramientas existentes sin duplicar ni romper las actuales.
-  - `tests/`
+  - Ejecuta en PowerShell una consulta rápida (`Get-Command ag` / `where.exe ag`) para confirmar si `ag` es un ejecutable, `.cmd`/`.ps1` o alias de PowerShell en este equipo, y así elegir la invocación correcta en Windows.
 
 # TAREAS A IMPLEMENTAR
 
-1. **Skill Router modular (`app/application/services/skill_router.py` — 0 imports externos)**:
-   - Crea una función/servicio puro `select_tools_for_turn(user_message: str, recent_messages: list, all_tools: list, has_pending_confirmation: bool = False) -> list`:
-     - Clasifica las herramientas disponibles en grupos (skills) por nombre/prefijo:
-       - `core`: herramientas siempre livianas si existen (ej. memoria/hora) o ninguna pesada.
-       - `gmail`: todas las `mcp_gmail_*`.
-       - `web_search`: búsqueda web (`web_search` / Tavily).
-       - `os_files`: herramientas de archivos y carpetas (`os_create_folder`, `os_list_directory`, `os_rename_or_move`, `os_open_in_explorer`, `os_delete_path`).
-       - `browser_media`: herramientas de navegador y YouTube (`browser_open_url`, `browser_play_youtube`).
-       - `other`: cualquier otra herramienta existente que no encaje arriba.
-     - Evalúa `user_message` + los últimos 2 mensajes de `recent_messages` (normalizados en minúsculas y sin tildes) para mantener continuidad en turnos de seguimiento (ej. *"responde ese"*, *"ábrela"*, *"bórrala"*).
-     - Reglas de selección:
-       - Incluye `gmail` **solo** si el texto menciona correo, email, gmail, bandeja, remitente, borrador, asunto, mensaje enviado o `[PROTOCOLO_BIENVENIDA]`.
-       - Incluye `os_files` si menciona carpeta, directorio, archivo, escritorio, desktop, documentos, descargas, explorador, renombrar, mover, borrar archivo/carpeta.
-       - Incluye `browser_media` si menciona youtube, video, musica, canción, reproducir, pon/ponme, navegador, brave, chrome, edge, abrir página/web/link/url.
-       - Incluye `web_search` si menciona clima, tiempo, noticias, busca/buscar, investiga, internet, precio, hoy, quién/qué es, `[PROTOCOLO_BIENVENIDA]`, o cuando no se haya activado ninguna otra skill específica (para consultas generales).
-       - Si `has_pending_confirmation` es `True`, conserva las herramientas necesarias para resolver la confirmación.
-     - Agrega un log `DEBUG` en `process_chat.py` indicando qué skills/cantidad de herramientas se inyectaron en el turno (ej. `"SkillRouter: 3/18 tools activas [os_files]"`).
+1. **Configuración adaptable en `settings.py`, `.env` y `.env.example`**:
+   - Agrega las variables (con defaults seguros):
+     - `CLI_AGENT_COMMAND: str = "ag"`
+     - `CLI_AGENT_CONTINUE_FLAG: str = "-c"`
+     - `CLI_AGENT_TIMEOUT_SECONDS: int = 180`
+     - `CONSOLE_COMMAND_TIMEOUT_SECONDS: int = 60`
+   - Documéntalas en `.env.example` con una nota breve indicando que pueden cambiarse a cualquier agente CLI (`ag`, `gemini`, `claude`, etc.).
 
-2. **Skill `os_files` (`app/infrastructure/tools/os_files_tools.py`)**:
-   - Helper seguro para resolver carpetas base de Windows:
-     - `desktop`: detecta `~/Desktop`, `~/OneDrive/Desktop` o `~/OneDrive/Escritorio` (usando el que exista realmente en el equipo del usuario).
-     - `documents`: `~/Documents` / `~/OneDrive/Documents`.
-     - `downloads`: `~/Downloads`.
-     - `custom`: ruta absoluta válida dentro del perfil del usuario o unidad permitida.
-   - Guardrail de seguridad: **bloquear siempre** operaciones de escritura/renombrado/borrado sobre rutas críticas del sistema (`C:\`, `C:\Windows`, `C:\Program Files`, `C:\Program Files (x86)`, `C:\ProgramData`, raíz del perfil de usuario).
-   - Herramientas a registrar (siguiendo el formato exacto del registro de tools del proyecto):
-     1. `os_create_folder(folder_name: str, base_location: str = "desktop")`: crea la carpeta (con `parents=True, exist_ok=True`) y devuelve la ruta real creada.
-     2. `os_list_directory(path: str = "", base_location: str = "desktop", max_items: int = 30)`: lista carpetas y archivos de forma compacta (para no inflar tokens).
-     3. `os_rename_or_move(source: str, destination: str, base_location: str = "desktop")`: renombra o mueve un archivo/carpeta dentro de rutas permitidas.
-     4. `os_open_in_explorer(path: str = "", base_location: str = "desktop")`: abre la carpeta en el Explorador de Windows (`os.startfile` / `explorer`).
-     5. `os_delete_path(path: str, base_location: str = "desktop")`: elimina un archivo o carpeta. **OBLIGATORIO:** agregar `os_delete_path` a `CONFIRMATION_REQUIRED_TOOLS` en `process_chat.py` para que siempre pida confirmación explícita por voz (`sí` / `no`) antes de borrar nada.
+2. **Skill `dev_console` (`app/infrastructure/tools/dev_console_tools.py`)**:
+   - **Utilidades internas:**
+     - `strip_ansi(text: str) -> str`: elimina secuencias ANSI de color/cursor para entregar texto limpio y ahorrar tokens en Groq.
+     - `compact_output(text: str, max_chars: int = 2800) -> str`: si la salida excede `max_chars`, conserva el encabezado y el tramo final (donde suelen estar los resultados y errores) indicando cuántos caracteres se omitieron.
+     - Almacén en memoria de las últimas salidas (`_LAST_OUTPUTS` por proyecto y `"__latest__"`), guardando comando, proyecto, `exit_code`, timestamp y salida completa limpia.
+     - `is_destructive_command(command: str) -> bool`: detecta comandos peligrosos/irreversibles (`rm -rf`, `remove-item -recurse`, `del /s`, `rmdir /s`, `format `, `shutdown`, `git reset --hard`, `git push --force`, `git push -f`, `drop database`).
+   - **Herramientas a registrar (solo en `GENESIS_MODE=local`, siguiendo el patrón exacto de `registry.py`):**
+     1. `dev_register_project(name: str, path: str, commands: str = "", notes: str = "")`:
+        - Valida que `path` exista como directorio en el equipo.
+        - Guarda o actualiza el proyecto usando el sistema de memoria existente bajo la categoría `proyecto` (formato estructurado legible para que se vea limpio en el panel `MEMORIA` del HUD, incluyendo nombre, ruta raíz, comandos frecuentes y notas).
+     2. `dev_list_projects()`:
+        - Consulta los proyectos guardados en memoria (categoría `proyecto`) y devuelve una lista compacta con nombre, ruta y comandos frecuentes.
+     3. `dev_run_command(command: str, project_name: str = "", cwd: str = "")`:
+        - Resuelve el directorio de trabajo (`cwd`) a partir de `project_name` en memoria o del parámetro `cwd` (validando que exista).
+        - Ejecuta el comando de forma asíncrona (`asyncio.to_thread` con `subprocess.run`, `encoding="utf-8"`, `errors="replace"`, `timeout=CONSOLE_COMMAND_TIMEOUT_SECONDS`) sin bloquear el event loop de FastAPI.
+        - Limpia códigos ANSI, guarda la salida completa en `_LAST_OUTPUTS` y devuelve `exit_code` + salida compactada.
+     4. `dev_run_cli_agent(project_name: str, prompt_text: str = "", prompt_file: str = "", continue_session: bool = False)`:
+        - Resuelve la ruta del proyecto desde la memoria de proyectos (o acepta ruta directa si se pasó una ruta existente).
+        - Obtiene el prompt ya sea desde `prompt_text` o leyendo `prompt_file` (ruta relativa dentro del proyecto o absoluta). Si ambos vienen vacíos, devuelve un mensaje claro pidiendo el prompt o el archivo.
+        - Invoca `CLI_AGENT_COMMAND` (agregando `CLI_AGENT_CONTINUE_FLAG` si `continue_session=True`) dentro del directorio del proyecto, pasando el prompt de forma segura (sin romper comillas ni saltos de línea, pasando por `stdin` o argumento según cómo lo acepte `ag` en este equipo; asegúrate de usar la forma verificada en el paso de inspección y respetar alias de PowerShell si `ag` está definido en el perfil).
+        - Captura `stdout` + `stderr` con `CLI_AGENT_TIMEOUT_SECONDS`, limpia códigos ANSI, guarda la salida completa en `_LAST_OUTPUTS` y devuelve un bloque compacto con `exit_code` y el resultado para que GÉNESIS lo resuma de forma hablada.
+     5. `dev_get_last_output(project_name: str = "", tail_chars: int = 3000)`:
+        - Recupera la última salida registrada en `_LAST_OUTPUTS` (del proyecto indicado o la más reciente) para que GÉNESIS pueda resumir lo que hizo el agente o responder preguntas de seguimiento sobre el resultado.
 
-3. **Skill `browser_media` (`app/infrastructure/tools/browser_media_tools.py`)**:
-   - Detector de ejecutables de navegadores en Windows (`brave`, `chrome`, `edge`, `default`):
-     - Busca en `shutil.which(...)` y rutas estándar de Windows (`%PROGRAMFILES%`, `%PROGRAMFILES(X86)%`, `%LOCALAPPDATA%`), por ejemplo:
-       - Brave: `BraveSoftware\Brave-Browser\Application\brave.exe`
-       - Chrome: `Google\Chrome\Application\chrome.exe`
-       - Edge: `Microsoft\Edge\Application\msedge.exe`
-     - Si el navegador pedido no está instalado, usa el navegador predeterminado (`webbrowser.open`) e informa claramente cuál se abrió.
-   - Herramientas a registrar:
-     1. `browser_open_url(url: str, browser: str = "default")`: valida que tenga esquema `http://` o `https://` (si falta, antepone `https://`) y abre la URL en el navegador elegido usando `subprocess.Popen` (sin bloquear el servidor).
-     2. `browser_play_youtube(query: str, browser: str = "default", direct_play: bool = True)`:
-        - Si `direct_play` es `True`, hace una consulta ligera con `httpx` (timeout 5 s) a `https://www.youtube.com/results?search_query=...` y extrae el primer `videoId` válido (`watch?v=...`) para abrir directamente el video en reproducción.
-        - Si falla o no encuentra `videoId`, hace fallback limpio a la URL de resultados de búsqueda de YouTube.
-        - Abre la URL en el navegador solicitado (`brave`, `chrome`, `edge` o `default`) y devuelve qué video/búsqueda se abrió y en qué navegador.
+3. **Confirmación de seguridad en `process_chat.py` y conexión en `SkillRouter`**:
+   - En `process_chat.py`: cuando el modelo intente ejecutar `dev_run_command` y `is_destructive_command(args["command"])` sea `True`, activa el mismo flujo de confirmación por voz existente (`sí` / `no`). Los comandos normales (tests, `git status`, builds) y `dev_run_cli_agent` se ejecutan directamente sin trabas.
+   - En `app/application/services/skill_router.py`: agrega el grupo `dev_console` con las 5 nuevas herramientas. Actívalo cuando el mensaje (o los últimos 2 turnos) mencione términos como `proyecto`, `proyectos`, `consola`, `terminal`, `cmd`, `powershell`, `comando`, `ejecuta`, `corre`, `test`, `tests`, `pytest`, `unittest`, `npm`, `cargo`, `git`, `build`, `compila`, `agente`, `gemini`, `ag`, `prompt`, `resumen`, `salida`, `error`.
 
-4. **Registro y `prompts.py`**:
-   - Registra las herramientas de `os_files` y `browser_media` en el contenedor/registro de herramientas del backend y conecta el `SkillRouter` en `process_chat.py`.
-   - Añade en `prompts.py` una nota **muy breve** (2–3 líneas para no inflar tokens) indicando que GÉNESIS puede gestionar carpetas/archivos locales (con confirmación obligatoria antes de borrar) y abrir páginas o reproducir YouTube en el navegador que el usuario indique (Brave, Chrome, Edge).
+4. **Nota breve en `prompts.py`**:
+   - Agrega 2–3 líneas concisas indicando que GÉNESIS puede registrar/consultar proyectos en memoria, ejecutar comandos de consola en sus rutas y enviar prompts al agente de consola (`ag` / `ag -c` para continuar sesión), resumiendo siempre los resultados en lenguaje hablado y natural sin leer trazas técnicas crudas a menos que se le pidan.
 
-5. **Tests Unitarios (`tests/test_skill_router_and_desktop_skills.py`)**:
-   - Verifica `SkillRouter`:
-     - Pregunta de clima (`"¿cómo está el clima en Montería?"`) NO incluye herramientas `mcp_gmail_*`.
-     - Pregunta de correo (`"revisa mis correos"`) SÍ incluye `mcp_gmail_*`.
-     - Orden de carpeta (`"crea una carpeta en el escritorio"`) incluye `os_files` y excluye `mcp_gmail_*`.
-     - Orden de YouTube (`"pon música en YouTube en Brave"`) incluye `browser_media`.
-     - Turno de seguimiento (`"ábrela"` tras crear carpeta) conserva `os_files`.
-   - Verifica `os_files`:
-     - Crea, lista y renombra carpetas en un directorio temporal (`tmp_path` / `tempfile`).
-     - Rechaza rutas protegidas del sistema (`C:\Windows`).
-     - `os_delete_path` está incluida en `CONFIRMATION_REQUIRED_TOOLS` y exige confirmación antes de ejecutarse.
-   - Verifica `browser_media` (mockeando `subprocess.Popen` y `httpx`):
-     - Normaliza URLs sin `https://`.
-     - Extrae `videoId` y arma `https://www.youtube.com/watch?v=...`, y hace fallback a búsqueda si falla la petición HTTP.
+5. **Tests Unitarios (`tests/test_dev_console_skill.py`)**:
+   - Verifica `strip_ansi`, `compact_output` e `is_destructive_command` (detecta `git reset --hard`, `rm -rf`, y permite `pytest`, `git status`, `npm run build`).
+   - Verifica `SkillRouter` incluye `dev_console` (y excluye `mcp_gmail_*`) ante órdenes de proyectos/consola/agente CLI.
+   - Verifica `dev_register_project` y `dev_list_projects` integrados con la memoria (categoría `proyecto`).
+   - Verifica `dev_run_command`, `dev_run_cli_agent` (con `prompt_text`, con `prompt_file` en un directorio temporal, y con `continue_session=True` agregando `-c`) y `dev_get_last_output` mockeando `subprocess.run`.
+   - Verifica que `dev_run_command` con comando destructivo exige confirmación en `process_chat.py`.
 
 # VERIFICACIÓN OBLIGATORIA
 1. Ejecuta el chequeo AST confirmando **0 imports prohibidos** en `app/domain/` y `app/application/`.
 2. Ejecuta toda la suite de tests en el `venv` y confirma que todos pasan.
-3. Entrégame un reporte breve con los archivos creados/modificados, el total de tests pasando y qué navegadores detectó instalados en este equipo.
+3. Entrégame un reporte breve indicando cómo detectó el comando `ag` en este equipo, los archivos creados/modificados y el total de tests pasando.

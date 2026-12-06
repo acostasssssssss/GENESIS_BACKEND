@@ -37,6 +37,10 @@ class Settings(BaseSettings):
     MCP_TIMEOUT_SECONDS: float = 30.0
     MCP_MAX_RESULT_CHARS: int = 1800
     GMAIL_SELF_EMAIL: str = ""
+    CLI_AGENT_COMMAND: str = "ag"
+    CLI_AGENT_CONTINUE_FLAG: str = "-c"
+    CLI_AGENT_TIMEOUT_SECONDS: int = 180
+    CONSOLE_COMMAND_TIMEOUT_SECONDS: int = 60
 
     model_config = SettingsConfigDict(
         env_file=".env",

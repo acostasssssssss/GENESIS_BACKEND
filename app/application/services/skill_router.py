@@ -35,6 +35,16 @@ _BROWSER_MEDIA_TOOLS: frozenset[str] = frozenset(
 
 _WEB_SEARCH_TOOLS: frozenset[str] = frozenset({"web_search"})
 
+_DEV_CONSOLE_TOOLS: frozenset[str] = frozenset(
+    {
+        "dev_register_project",
+        "dev_list_projects",
+        "dev_run_command",
+        "dev_run_cli_agent",
+        "dev_get_last_output",
+    }
+)
+
 _GMAIL_KEYWORDS: tuple[str, ...] = (
     "correo",
     "correos",
@@ -118,6 +128,36 @@ _WEB_SEARCH_KEYWORDS: tuple[str, ...] = (
     "protocolo_bienvenida",
 )
 
+_DEV_CONSOLE_KEYWORDS: tuple[str, ...] = (
+    "proyecto",
+    "proyectos",
+    "consola",
+    "terminal",
+    "cmd",
+    "powershell",
+    "comando",
+    "comandos",
+    "ejecuta",
+    "corre",
+    "test",
+    "tests",
+    "pytest",
+    "unittest",
+    "npm",
+    "cargo",
+    "git",
+    "build",
+    "compila",
+    "agente",
+    "gemini",
+    "ag ",
+    "agy",
+    "prompt",
+    "resumen",
+    "salida",
+    "error",
+)
+
 
 def _normalize(text: str) -> str:
     decomposed = unicodedata.normalize("NFD", text.lower())
@@ -155,6 +195,8 @@ def classify_tool_group(tool_name: str) -> str:
         return "browser_media"
     if name in _WEB_SEARCH_TOOLS:
         return "web_search"
+    if name in _DEV_CONSOLE_TOOLS:
+        return "dev_console"
     if name in _CORE_TOOLS:
         return "core"
     return "other"
@@ -196,14 +238,19 @@ def select_tools_with_groups(
     if _matches_any(combined_norm, _BROWSER_MEDIA_KEYWORDS):
         active_groups.add("browser_media")
 
+    if _matches_any(combined_norm, _DEV_CONSOLE_KEYWORDS):
+        active_groups.add("dev_console")
+
     specific_activated = bool(
-        active_groups.intersection({"gmail", "os_files", "browser_media"})
+        active_groups.intersection(
+            {"gmail", "os_files", "browser_media", "dev_console"}
+        )
     )
     if _matches_any(combined_norm, _WEB_SEARCH_KEYWORDS) or not specific_activated:
         active_groups.add("web_search")
 
     if has_pending_confirmation:
-        active_groups.update({"gmail", "os_files"})
+        active_groups.update({"gmail", "os_files", "dev_console"})
 
     selected: list[Any] = []
     present_groups: list[str] = []

@@ -27,6 +27,11 @@ from app.infrastructure.skills.web_search_skill import WebSearchSkill
 from app.infrastructure.tools import (
     BrowserOpenUrlSkill,
     BrowserPlayYoutubeSkill,
+    DevGetLastOutputSkill,
+    DevListProjectsSkill,
+    DevRegisterProjectSkill,
+    DevRunCliAgentSkill,
+    DevRunCommandSkill,
     OsCreateFolderSkill,
     OsDeletePathSkill,
     OsListDirectorySkill,
@@ -100,9 +105,14 @@ def build_default_registry(genesis_mode: str | None = None) -> SkillRegistry:
         registry.register(OsDeletePathSkill())
         registry.register(BrowserOpenUrlSkill())
         registry.register(BrowserPlayYoutubeSkill())
+        registry.register(DevRegisterProjectSkill())
+        registry.register(DevListProjectsSkill())
+        registry.register(DevRunCommandSkill())
+        registry.register(DevRunCliAgentSkill())
+        registry.register(DevGetLastOutputSkill())
         logger.info(
             "Skills de control local del PC activadas (GENESIS_MODE=local): "
-            "os_files, browser_media, open_application, open_url y sandbox_fs."
+            "os_files, browser_media, dev_console, open_application, open_url y sandbox_fs."
         )
     else:
         logger.info(

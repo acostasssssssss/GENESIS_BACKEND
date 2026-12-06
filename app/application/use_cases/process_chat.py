@@ -29,6 +29,25 @@ CONFIRMATION_REQUIRED_TOOLS: frozenset[str] = frozenset(
     }
 )
 
+_DESTRUCTIVE_CONSOLE_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"\brm\s+-[a-z]*r[a-z]*f\b|\brm\s+-[a-z]*f[a-z]*r\b", re.IGNORECASE),
+    re.compile(r"\bremove-item\b[^\n]*-recurse\b", re.IGNORECASE),
+    re.compile(r"\bdel\s+/[a-z]*s\b", re.IGNORECASE),
+    re.compile(r"\brmdir\s+/[a-z]*s\b|\brd\s+/[a-z]*s\b", re.IGNORECASE),
+    re.compile(r"(?:^|[;&|]\s*)format\s+", re.IGNORECASE),
+    re.compile(r"\bshutdown\b", re.IGNORECASE),
+    re.compile(r"\bgit\s+reset\s+--hard\b", re.IGNORECASE),
+    re.compile(r"\bgit\s+push\b[^\n]*(?:--force\b|-f\b)", re.IGNORECASE),
+    re.compile(r"\bdrop\s+database\b", re.IGNORECASE),
+)
+
+
+def _is_destructive_console_command(command: str) -> bool:
+    raw = (command or "").strip()
+    if not raw:
+        return False
+    return any(p.search(raw) for p in _DESTRUCTIVE_CONSOLE_PATTERNS)
+
 GMAIL_RECIPIENT_GUARD_TOOLS: frozenset[str] = frozenset(
     {
         "mcp_gmail_send_email",
@@ -357,6 +376,9 @@ def _build_confirmation_metadata(
         target = args.get("path") or "elemento seleccionado"
         base = args.get("base_location") or "desktop"
         return "Eliminar archivo o carpeta", f"Eliminar '{target}' en {base}."
+    if tool_name == "dev_run_command":
+        cmd = str(args.get("command") or "comando")
+        return "Ejecutar comando destructivo", f"Ejecutar comando peligroso: '{cmd}'."
     return "Confirmar acción", f"Ejecutar {tool_name}."
 
 
@@ -477,10 +499,14 @@ class ProcessChatUseCase:
                         "tool_name": name,
                     }
 
-            if (
-                self._confirmation_store is not None
-                and name in CONFIRMATION_REQUIRED_TOOLS
-            ):
+            needs_confirmation = name in CONFIRMATION_REQUIRED_TOOLS or (
+                name == "dev_run_command"
+                and _is_destructive_console_command(
+                    str((arguments or {}).get("command", ""))
+                )
+            )
+
+            if self._confirmation_store is not None and needs_confirmation:
                 title, summary = _build_confirmation_metadata(name, arguments)
                 pending = PendingConfirmation(
                     session_id=session.id,

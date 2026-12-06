@@ -3,6 +3,16 @@ from app.infrastructure.tools.browser_media_tools import (
     BrowserPlayYoutubeSkill,
     detect_installed_browsers,
 )
+from app.infrastructure.tools.dev_console_tools import (
+    DevGetLastOutputSkill,
+    DevListProjectsSkill,
+    DevRegisterProjectSkill,
+    DevRunCliAgentSkill,
+    DevRunCommandSkill,
+    compact_output,
+    is_destructive_command,
+    strip_ansi,
+)
 from app.infrastructure.tools.os_files_tools import (
     OsCreateFolderSkill,
     OsDeletePathSkill,
@@ -20,4 +30,12 @@ __all__ = [
     "BrowserOpenUrlSkill",
     "BrowserPlayYoutubeSkill",
     "detect_installed_browsers",
+    "DevRegisterProjectSkill",
+    "DevListProjectsSkill",
+    "DevRunCommandSkill",
+    "DevRunCliAgentSkill",
+    "DevGetLastOutputSkill",
+    "strip_ansi",
+    "compact_output",
+    "is_destructive_command",
 ]
