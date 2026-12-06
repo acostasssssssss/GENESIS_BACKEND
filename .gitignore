@@ -47,6 +47,9 @@ htmlcov/
 *.swp
 *.swo
 
+# Models & local binaries
+models/
+
 # OS (Windows / macOS)
 Thumbs.db
 desktop.ini

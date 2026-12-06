@@ -28,6 +28,8 @@ class Settings(BaseSettings):
     TTS_VOICE: str = "es-CO-SalomeNeural"
     TTS_RATE: str = "+0%"
     TTS_PITCH: str = "+0Hz"
+    VOSK_MODEL_PATH: str = "models/vosk-model-small-es-0.42"
+    WAKE_WORDS: str = "génesis,genesis,jenesis"
     TAVILY_API_KEY: str = ""
     WEB_SEARCH_TIMEOUT_SECONDS: float = 8.0
     MCP_ENABLED: bool = True
@@ -78,6 +80,14 @@ class Settings(BaseSettings):
                 seen.add(cleaned)
                 chain.append(cleaned)
         return chain
+
+    @property
+    def wake_words_list(self) -> list[str]:
+        return [
+            word.strip()
+            for word in self.WAKE_WORDS.split(",")
+            if word.strip()
+        ]
 
     @property
     def telegram_allowed_chat_ids_set(self) -> set[int]:

@@ -106,6 +106,9 @@ Lote 10.3B (GENESIS_FRONTEND): Construir la tarjeta holográfica de confirmació
 Lote 10.3C — Precisión Gmail + Whisper + Validación)
 (Lote 10.3D — Dictado Híbrido: Pausa de 3s + Enviar/Cancelar)
 
+Lote 11.1 — Wake Word Offline Vosk + Protocolo Diario Libre)
+Lote 11.2 — Modo Standby: "Génesis" + Doble Aplauso + Despertar Tauri)
+
 ------------------------------------------------------------------------------------------
 
 Esta segunda dirección se acerca mucho más a lo que describes: GÉNESIS como una presencia holográfica, no como un software tradicional.

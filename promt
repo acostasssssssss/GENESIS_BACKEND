@@ -1,66 +1,81 @@
+1
 # ROL Y CONTEXTO
-Actúa como un Arquitecto Backend Senior y Technical Writer especialista en documentación Open Source en:
+Actúa como un Arquitecto Backend Senior especialista en Python 3.12, FastAPI y Clean Architecture en:
 `C:\Users\carlos\Desktop\404-API-PY\GENESIS\GENESIS_BACKEND`
 
-Tu objetivo es crear (o reescribir por completo) el archivo `README.md` raíz de `GENESIS_BACKEND`, documentando con precisión el estado actual del proyecto (hasta la Fase 10 completada) para que cualquier desarrollador pueda entender la arquitectura, configurar su entorno y ponerlo a correr desde cero.
+Ejecutaremos la **Fase 11 — Lote 11.3A** para corregir tres puntos detectados en pruebas reales:
+1. Mejorar drásticamente la detección de la palabra clave `"Génesis"` en Vosk usando gramática restringida y diagnóstico de audio.
+2. Evitar que GÉNESIS genere o lea emojis en voz alta.
+3. Evitar el `TimeoutError` al conectar el servidor MCP `gmail` durante el arranque.
 
-# REGLA ESTRICTA DE ALCANCE Y SEGURIDAD (OPEN SOURCE)
-- Modifica o crea **únicamente** `README.md`. **NO** toques código Python, `.env`, `.env.example`, `mcp_servers.json`, `alembic/` ni tests.
-- **CERO FILTRACIÓN DE SECRETOS:** **NO** leas ni copies valores reales de `.env` ni de `secrets/`. Nunca incluyas API keys reales, tokens OAuth ni correos personales reales del autor. Usa únicamente nombres de variables de `.env.example` y placeholders genéricos (por ejemplo `tu-correo@gmail.com`, `gsk_tu_api_key`).
-- **Basado en el código real:** Antes de redactar, inspecciona:
-  - La estructura de carpetas de `app/`, `tests/` y `alembic/` (si existe).
-  - `requirements.txt` o `pyproject.toml`.
-  - `.env.example` y `app/infrastructure/config/settings.py`.
-  - `mcp_servers.json`.
-  - Los routers/endpoints principales en `app/presentation/` y el entrypoint (`main.py`).
-  - Los archivos de tests existentes en `tests/`.
+# REGLA ESTRICTA DE ALCANCE
+- **REGLA DE DEPENDENCIA ESTRICTA:** `app/domain/` y `app/application/` deben mantener **0 imports externos** (solo stdlib y módulos internos).
+- **NO** toques `alembic/`, modelos ORM ni `openai_compatible_adapter.py`.
+- Inspecciona primero:
+  - `app/infrastructure/voice/wake_word_adapter.py`
+  - `app/presentation/api/routers/wake_ws.py`
+  - `app/infrastructure/config/prompts.py`
+  - Los archivos de TTS en `app/infrastructure/voice/` o `app/presentation/api/routers/voice.py` (donde se sintetiza la voz)
+  - `app/infrastructure/mcp/bridge.py` y `mcp_servers.json`
+  - `tests/test_wake_word.py`
 
-# ESTRUCTURA OBLIGATORIA DEL `README.md` (EN ESPAÑOL, LIMPIO Y PROFESIONAL)
+# TAREAS A IMPLEMENTAR
 
-1. **Encabezado y Visión General (`GÉNESIS // Backend`)**:
-   - Qué es GÉNESIS Backend: motor conversacional, de voz y agente con herramientas (MCP + búsqueda web + memoria) diseñado para conectarse con la app de escritorio/web (`GENESIS_FRONTEND`).
-   - Badges limpios de Markdown (Python, FastAPI, Clean Architecture, MCP).
+1. **Vosk con gramática enfocada para `"Génesis"` (`wake_word_adapter.py`)**:
+   - Al crear `KaldiRecognizer` en `WakeWordSession`, pasa una gramática JSON restringida construida a partir de `WAKE_WORDS` más variantes comunes y `[unk]` (token obligatorio de Vosk para descartar el resto del habla), por ejemplo:
+     `json.dumps(["génesis", "genesis", "oye génesis", "oye genesis", "hola génesis", "hola genesis", "[unk]"], ensure_ascii=False)`
+   - Configura `recognizer.SetWords(False)` y procesa tanto `PartialResult()` como `Result()` (ignorando `[unk]` vacío).
+   - Agrega un log `DEBUG` ligero cuando Vosk produzca un texto parcial/final distinto de vacío y distinto de `"[unk]"` (y un log `INFO` claro cuando se dispare `wake_detected`), para poder diagnosticar fácilmente si el audio llega bien desde el micrófono.
 
-2. **Capacidades Actuales**:
-   - **Motor LLM "Solo Groq" por defecto:** cadena `openai/gpt-oss-120b` → `openai/gpt-oss-20b` con manejo automático de `HTTP 429` (`retry-after`), caché de lecturas y recorte de historial para optimizar tokens por minuto.
-   - **Respaldo Gemini opcional:** arquitectura multi-proveedor lista para activarse por `.env` (`ENABLE_GEMINI_FALLBACK=true`) si se cuenta con cuota o plan pago.
-   - **Voz de baja latencia:** transcripción con Groq Whisper y síntesis de voz (TTS) según los endpoints reales del proyecto.
-   - **Integración Gmail vía MCP:** lectura, búsqueda, borradores y envío con identidad de cuenta propia (`GMAIL_SELF_EMAIL`), validación de formato y confirmación obligatoria por voz para acciones destructivas (`delete_email`, `batch_delete_emails`).
-   - **Búsqueda web y memoria:** integración con Tavily y persistencia de sesiones/memoria (según lo implementado en el repo).
+2. **Eliminar emojis en respuestas habladas (`prompts.py` y capa TTS)**:
+   - En `prompts.py`: indica explícitamente dentro de la personalidad/estilo de GÉNESIS que **no use emojis** en sus respuestas (texto limpio, natural y pensado para ser leído en voz alta).
+   - En el servicio/endpoint de TTS del backend (si el TTS se genera en backend): crea una función pura `sanitize_text_for_tts(text: str) -> str` que elimine todos los emojis Unicode (rangos de emoticones, símbolos pictográficos, dingbats, variation selectors `\ufe0f`, ZWJ `\u200d`) y limpie espacios sobrantes antes de sintetizar el audio.
 
-3. **Arquitectura y Metodología**:
-   - Explicación clara de **Clean Architecture** aplicada al repo (`domain/`, `application/`, `infrastructure/`, `presentation/`).
-   - Regla de pureza de dependencias: `app/domain/` y `app/application/` con **0 imports externos** (verificable por AST).
-   - Patrones usados (puertos y adaptadores, casos de uso, inyección de dependencias, pruebas unitarias aisladas).
-   - Breve sección de metodología de trabajo (desarrollo incremental por fases/lotes, aislamiento de ramas `feature/` → `deployment` → `master` y verificación con tests antes de integrar).
+3. **Aumentar tolerancia de arranque en MCP `gmail` (`app/infrastructure/mcp/bridge.py`)**:
+   - Revisa el timeout actual de conexión/inicialización (`asyncio.wait_for` o similar) en `bridge.py`.
+   - Súbelo a **`40.0` segundos** (o configurable vía `settings` con default `40.0`) para absorber arranques en frío de `npx`/Node en Windows.
+   - Agrega **1 reintento automático** tras `2.0 s` si falla por `TimeoutError`, registrando en el log el tiempo transcurrido y el detalle del error para diagnóstico si vuelve a fallar.
 
-4. **Stack Tecnológico y Herramientas**:
-   - Tabla clara con categoría, tecnología y propósito (basada exactamente en las dependencias reales del proyecto).
-
-5. **Estructura del Proyecto**:
-   - Árbol de directorios conciso y fiel a la estructura real actual.
-
-6. **Requisitos Previos e Instalación Paso a Paso**:
-   - Versiones necesarias (Python, Node.js/npx si lo requiere el servidor MCP de Gmail, PostgreSQL/SQLite según la base de datos configurada).
-   - Comandos exactos para clonar, crear y activar el `venv` (Windows PowerShell y Linux/macOS), instalar dependencias y aplicar migraciones si aplica.
-
-7. **Configuración (`.env` y MCP)**:
-   - Tabla de variables de entorno basada en `.env.example` (variable, obligatoria/opcional, valor por defecto y descripción), destacando `LLM_PROVIDER`, `GROQ_API_KEY`, `ENABLE_GEMINI_FALLBACK`, `GEMINI_API_KEY`, `TAVILY_API_KEY` y `GMAIL_SELF_EMAIL`.
-   - Breve guía de cómo configurar `mcp_servers.json` y las credenciales de Gmail en `secrets/` sin exponer archivos privados.
-
-8. **Ejecución en Local y Endpoints Principales**:
-   - Comando exacto para levantar el servidor con `uvicorn`.
-   - URL de documentación interactiva (`/docs`) y tabla breve con los endpoints REST y WebSocket reales.
-
-9. **Pruebas y Verificación de Calidad**:
-   - Comando exacto para correr la suite de tests unitarios (ej. `pytest` o `unittest` según cómo corran en el repo).
-   - Snippet/comando para verificar pureza AST en `app/domain/` y `app/application/`.
-
-10. **Seguridad y Contribución (Preparación Open Source)**:
-    - Lista explícita de archivos que nunca deben subirse al repositorio (`.env`, `secrets/`, tokens OAuth, bases de datos locales).
-    - Nota breve de que el proyecto está en desarrollo activo y listo para evolucionar a Open Source.
+4. **Tests Unitarios (`tests/test_wake_word.py`)**:
+   - Agrega tests verificando:
+     - La construcción de la gramática JSON de Vosk incluye `"[unk]"` y las palabras clave normalizadas.
+     - `sanitize_text_for_tts("¡Buenos días, Carlos! 🎉🚀")` devuelve `"¡Buenos días, Carlos!"` sin emojis.
+     - `prompts.py` incluye la instrucción de no usar emojis.
 
 # VERIFICACIÓN OBLIGATORIA
-1. Revisa el `README.md` generado y confirma que **no contiene** ninguna API key real, ruta personal innecesaria ni direcciones de correo personales.
-2. Verifica que todos los comandos, rutas de archivos y nombres de variables coinciden exactamente con el repositorio actual.
-3. Entrégame un resumen breve de las secciones generadas.
+1. Ejecuta el chequeo AST confirmando **0 imports prohibidos** en `app/domain/` y `app/application/`.
+2. Ejecuta toda la suite de tests en el `venv` y confirma que todos pasan.
+3. Entrégame un reporte breve con los archivos modificados y el timeout anterior vs. nuevo de MCP `gmail`.
+
+2
+
+# ROL Y CONTEXTO
+Actúa como un Arquitecto Frontend Senior especialista en React 19, TypeScript y Web Audio API en:
+`C:\Users\carlos\Desktop\404-API-PY\GENESIS\GENESIS_FRONTEND`
+
+Ejecutaremos la **Fase 11 — Lote 11.3B**:
+1. Revisar y afinar el pipeline de audio PCM 16 kHz en `useGenesisStandby.ts` para asegurar que Vosk reciba señal limpia y con volumen adecuado al decir `"Génesis"`.
+2. Filtrar emojis antes de reproducir voz en el frontend (en caso de usar Web Speech API o cualquier síntesis local).
+
+# REGLA ESTRICTA DE ALCANCE
+- **NO** toques `src-tauri/`, `HoloCore.tsx`, `holoTheme.ts`, `clapDetector.ts` (el doble aplauso ya funciona bien), `MemoryDrawer.tsx` ni `CommandConsole.tsx`.
+- Inspecciona primero:
+  - `src/application/hooks/useGenesisStandby.ts`
+  - El archivo donde se reproduce el TTS (ej. `src/application/hooks/useGenesisVoice.ts` o servicio TTS en `src/infrastructure/`).
+
+# TAREAS A IMPLEMENTAR
+
+1. **Afinar captura PCM 16 kHz para Vosk (`useGenesisStandby.ts`)**:
+   - Verifica cómo se convierte el `Float32Array` del `AudioContext` (normalmente 44.1 kHz o 48 kHz) a `Int16Array` de 16 kHz:
+     - Usa promedio por ventana (*boxcar averaging*) en lugar de simplemente saltar muestras, para evitar *aliasing* que distorsiona la voz en Vosk.
+     - Asegura que los bytes enviados por `/ws/wake` sean **Little-Endian Int16** puros (`int16Buffer.buffer`).
+     - Aplica una ganancia suave con *soft-clipping* (`Math.max(-1, Math.min(1, sample * 1.4))`) si la señal entra baja, sin saturar.
+     - Verifica que `ws.readyState === WebSocket.OPEN` y que los bloques se envíen aproximadamente cada `128–250 ms` (~2048–4096 muestras a 16 kHz) para respuesta ágil.
+     - Agrega un `console.debug` discreto al recibir `ready` y `wake_detected` desde `/ws/wake` para facilitar verificación en DevTools si hace falta.
+
+2. **Sanitizar emojis antes de hablar (hook/servicio TTS en Frontend)**:
+   - Si el frontend envía texto a `window.speechSynthesis` o al endpoint TTS, aplica un helper `stripEmojisForSpeech(text: string): string` usando regex Unicode (`/\p{Extended_Pictographic}|\uFE0F|\u200D/gu`) antes de hablar, manteniendo el texto original intacto en la consola visual si hiciera falta.
+
+# VERIFICACIÓN OBLIGATORIA
+1. Ejecuta `npx tsc --noEmit && npm run build` y confirma **0 errores**.
+2. Entrégame un reporte breve indicando qué fallaba o se mejoró en el downsampler PCM y dónde se aplicó el filtro de emojis.

@@ -7,7 +7,15 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.infrastructure.config.settings import settings
 from app.infrastructure.mcp import mcp_bridge
 from app.infrastructure.skills import default_skill_registry
-from app.presentation.api.routers import chat, health, memory, telegram, voice, ws
+from app.presentation.api.routers import (
+    chat,
+    health,
+    memory,
+    telegram,
+    voice,
+    wake_ws,
+    ws,
+)
 
 logging.basicConfig(
     level=logging.DEBUG if settings.DEBUG else logging.INFO,
@@ -53,6 +61,7 @@ app.add_middleware(
 app.include_router(health.router)
 app.include_router(chat.router)
 app.include_router(ws.router)
+app.include_router(wake_ws.router)
 app.include_router(telegram.router)
 app.include_router(voice.router)
 app.include_router(voice.api_router)
