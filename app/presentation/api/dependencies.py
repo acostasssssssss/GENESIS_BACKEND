@@ -1,3 +1,5 @@
+import logging
+
 from fastapi import Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -26,6 +28,9 @@ from app.infrastructure.persistence.sqlalchemy.repositories import (
 )
 from app.infrastructure.skills import default_skill_registry
 from app.infrastructure.tts import edge_tts_adapter
+
+logger = logging.getLogger("GENESIS.llm")
+_last_logged_llm_summary: str | None = None
 
 
 def get_conversation_repository(
@@ -67,8 +72,11 @@ def _build_gemini_provider() -> GeminiLLMAdapter:
 
 
 def get_llm_provider() -> LLMProviderPort:
+    global _last_logged_llm_summary
+
     has_groq = bool(settings.GROQ_API_KEY and settings.GROQ_API_KEY.strip())
     has_gemini = bool(settings.GEMINI_API_KEY and settings.GEMINI_API_KEY.strip())
+    gemini_fallback_enabled = bool(settings.ENABLE_GEMINI_FALLBACK)
 
     preferred = settings.LLM_PROVIDER.strip().lower()
     providers: list[LLMProviderPort] = []
@@ -81,13 +89,33 @@ def get_llm_provider() -> LLMProviderPort:
     else:
         if has_groq:
             providers.append(_build_groq_provider())
-        if has_gemini:
+        if gemini_fallback_enabled and has_gemini:
             providers.append(_build_gemini_provider())
 
     if not providers:
         raise LLMConfigurationError(
-            "No hay ningún proveedor de IA configurado (define GROQ_API_KEY o GEMINI_API_KEY)."
+            "No hay ningún proveedor de IA configurado (define GROQ_API_KEY o habilita Gemini)."
         )
+
+    groq_chain_str = " -> ".join(settings.groq_model_chain) or settings.GROQ_MODEL
+    gemini_chain_str = " -> ".join(settings.gemini_model_chain) or settings.GEMINI_MODEL
+    if preferred == "gemini" and has_gemini:
+        summary = (
+            f"LLM activo: gemini ({gemini_chain_str}) | "
+            f"Respaldo Groq: {'activado (' + groq_chain_str + ')' if has_groq else 'desactivado'}"
+        )
+    else:
+        gemini_status = (
+            f"activado ({gemini_chain_str})"
+            if (gemini_fallback_enabled and has_gemini)
+            else "desactivado"
+        )
+        summary = f"LLM activo: groq ({groq_chain_str}) | Respaldo Gemini: {gemini_status}"
+
+    if summary != _last_logged_llm_summary:
+        _last_logged_llm_summary = summary
+        logger.info(summary)
+
     if len(providers) == 1:
         return providers[0]
     return FallbackLLMProvider(providers)

@@ -16,11 +16,15 @@ from app.application.use_cases.process_chat import (
 )
 from app.domain.entities.conversation import ConversationSessionEntity, MessageEntity
 from app.domain.entities.memory import MemoryFactEntity
+from app.domain.exceptions import LLMProviderError
 from app.domain.ports.llm import LLMReply
 from app.domain.ports.skills import BaseSkillPort, SkillContext, SkillRegistryPort
 from app.infrastructure.config.settings import Settings, settings
 from app.infrastructure.llm import openai_compatible_adapter
+from app.infrastructure.llm.fallback_adapter import FallbackLLMProvider
+from app.infrastructure.llm.gemini_adapter import GeminiLLMAdapter
 from app.infrastructure.llm.openai_compatible_adapter import OpenAICompatibleLLMAdapter
+from app.presentation.api.dependencies import get_llm_provider
 
 
 class _FakeConversationRepo:
@@ -288,6 +292,75 @@ class TestToolCacheAndGroqFallback(unittest.IsolatedAsyncioTestCase):
                 "llama-3.3-70b-versatile",
             ],
         )
+
+    def test_enable_gemini_fallback_defaults_to_false(self) -> None:
+        default_settings = Settings(_env_file=None)
+        self.assertFalse(default_settings.ENABLE_GEMINI_FALLBACK)
+
+    def test_get_llm_provider_only_groq_when_gemini_fallback_disabled(self) -> None:
+        with (
+            patch.object(settings, "LLM_PROVIDER", "groq"),
+            patch.object(settings, "GROQ_API_KEY", "gsk_fake"),
+            patch.object(settings, "GEMINI_API_KEY", "fake-gemini-key"),
+            patch.object(settings, "ENABLE_GEMINI_FALLBACK", False),
+        ):
+            provider = get_llm_provider()
+
+        self.assertIsInstance(provider, OpenAICompatibleLLMAdapter)
+        self.assertNotIsInstance(provider, FallbackLLMProvider)
+        self.assertNotIsInstance(provider, GeminiLLMAdapter)
+
+    def test_get_llm_provider_includes_gemini_when_fallback_enabled(self) -> None:
+        with (
+            patch.object(settings, "LLM_PROVIDER", "groq"),
+            patch.object(settings, "GROQ_API_KEY", "gsk_fake"),
+            patch.object(settings, "GEMINI_API_KEY", "fake-gemini-key"),
+            patch.object(settings, "ENABLE_GEMINI_FALLBACK", True),
+        ):
+            provider = get_llm_provider()
+
+        self.assertIsInstance(provider, FallbackLLMProvider)
+        assert isinstance(provider, FallbackLLMProvider)
+        self.assertEqual(len(provider._providers), 2)
+        self.assertIsInstance(provider._providers[0], OpenAICompatibleLLMAdapter)
+        self.assertIsInstance(provider._providers[1], GeminiLLMAdapter)
+
+    async def test_groq_all_429_returns_friendly_spanish_error(self) -> None:
+        class _Always429Client:
+            def __init__(self, *args: Any, **kwargs: Any) -> None:
+                pass
+
+            async def __aenter__(self) -> _Always429Client:
+                return self
+
+            async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+                return None
+
+            async def post(self, url: str, **kwargs: Any) -> httpx.Response:
+                return httpx.Response(
+                    429,
+                    text="rate limit exceeded",
+                    request=httpx.Request("POST", url),
+                )
+
+        adapter = OpenAICompatibleLLMAdapter(
+            api_key="gsk_fake",
+            model="openai/gpt-oss-120b",
+            fallback_models=["openai/gpt-oss-20b"],
+            provider_name="groq",
+        )
+
+        with patch.object(
+            openai_compatible_adapter.httpx,
+            "AsyncClient",
+            side_effect=_Always429Client,
+        ):
+            with self.assertRaises(LLMProviderError) as ctx:
+                await adapter.generate_reply(
+                    messages=[{"role": "user", "content": "Hola"}]
+                )
+
+        self.assertIn("límite por minuto", str(ctx.exception).lower())
 
 
 if __name__ == "__main__":

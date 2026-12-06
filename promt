@@ -1,47 +1,66 @@
 # ROL Y CONTEXTO
-Actúa como un Arquitecto Backend Senior especialista en Python 3.12, FastAPI y Clean Architecture en:
+Actúa como un Arquitecto Backend Senior y Technical Writer especialista en documentación Open Source en:
 `C:\Users\carlos\Desktop\404-API-PY\GENESIS\GENESIS_BACKEND`
 
-Ejecutaremos una simplificación en la **Fase 10 — Lote 10.7**: devolverle autonomía conversacional al modelo para envíos de correo, dándole el contexto de su propia cuenta y dejando el bloqueo duro en Python únicamente para acciones destructivas (eliminación de correos).
+Tu objetivo es crear (o reescribir por completo) el archivo `README.md` raíz de `GENESIS_BACKEND`, documentando con precisión el estado actual del proyecto (hasta la Fase 10 completada) para que cualquier desarrollador pueda entender la arquitectura, configurar su entorno y ponerlo a correr desde cero.
 
-# REGLA ESTRICTA DE ALCANCE
-- **REGLA DE DEPENDENCIA ESTRICTA:** `app/domain/` y `app/application/` deben mantener **0 imports externos** (solo stdlib y módulos internos).
-- Inspecciona primero:
-  - `mcp_servers.json`
-  - `app/infrastructure/config/settings.py`, `.env` y `.env.example`
-  - `app/infrastructure/config/prompts.py`
-  - `app/application/use_cases/process_chat.py`
-  - `tests/test_human_confirmation.py`
-- Modifica **únicamente** esos archivos (sin tocar `alembic/`, modelos ORM, `ws.py` ni `voice.py`).
+# REGLA ESTRICTA DE ALCANCE Y SEGURIDAD (OPEN SOURCE)
+- Modifica o crea **únicamente** `README.md`. **NO** toques código Python, `.env`, `.env.example`, `mcp_servers.json`, `alembic/` ni tests.
+- **CERO FILTRACIÓN DE SECRETOS:** **NO** leas ni copies valores reales de `.env` ni de `secrets/`. Nunca incluyas API keys reales, tokens OAuth ni correos personales reales del autor. Usa únicamente nombres de variables de `.env.example` y placeholders genéricos (por ejemplo `tu-correo@gmail.com`, `gsk_tu_api_key`).
+- **Basado en el código real:** Antes de redactar, inspecciona:
+  - La estructura de carpetas de `app/`, `tests/` y `alembic/` (si existe).
+  - `requirements.txt` o `pyproject.toml`.
+  - `.env.example` y `app/infrastructure/config/settings.py`.
+  - `mcp_servers.json`.
+  - Los routers/endpoints principales en `app/presentation/` y el entrypoint (`main.py`).
+  - Los archivos de tests existentes en `tests/`.
 
-# TAREAS A IMPLEMENTAR
+# ESTRUCTURA OBLIGATORIA DEL `README.md` (EN ESPAÑOL, LIMPIO Y PROFESIONAL)
 
-1. **Dejar el bloqueo duro solo para acciones destructivas (`mcp_servers.json` y `process_chat.py`)**:
-   - En `mcp_servers.json`, deja en `confirmation_required_tools` **únicamente** las herramientas destructivas:
-     `["delete_email", "batch_delete_emails"]`.
-   - Retira `send_email`, `modify_email` y `batch_modify_emails` de esa lista de bloqueo duro para que el modelo pueda decidir por sí mismo en la conversación cuándo ejecutarlas sin disparar dobles confirmaciones en Python.
-   - En `process_chat.py`:
-     - Elimina `_user_explicitly_authorized_email_send` y cualquier lógica regex ad-hoc para saltarse confirmaciones de `send_email` (ya no hace falta).
-     - Mantén intactos:
-       1. El motor de confirmación por voz para las herramientas que sigan en `confirmation_required_tools` (`delete_email`, `batch_delete_emails`).
-       2. El guardrail ligero de validación de formato de correo (rechazar direcciones sin `@` o dominios ficticios como `example.com`).
+1. **Encabezado y Visión General (`GÉNESIS // Backend`)**:
+   - Qué es GÉNESIS Backend: motor conversacional, de voz y agente con herramientas (MCP + búsqueda web + memoria) diseñado para conectarse con la app de escritorio/web (`GENESIS_FRONTEND`).
+   - Badges limpios de Markdown (Python, FastAPI, Clean Architecture, MCP).
 
-2. **Darle contexto de identidad y criterio claro al modelo (`settings.py`, `.env`, `.env.example`, `prompts.py`)**:
-   - Agrega `GMAIL_SELF_EMAIL: str = ""` en `settings.py` (en `.env` configúralo como `GMAIL_SELF_EMAIL=easyymoney2222@gmail.com`; en `.env.example` déjalo vacío).
-   - Inyecta ese valor en la construcción del system prompt (`prompts.py`) para que GÉNESIS conozca su identidad de correo:
-     - Indica explícitamente que la cuenta de Gmail conectada es `<GMAIL_SELF_EMAIL>`.
-     - Explica con naturalidad su criterio de decisión:
-       - **Al responder un correo:** usa el remitente externo (`From`) de la persona que escribió, no la propia cuenta conectada (salvo que el usuario pida expresamente enviarse algo a sí mismo).
-       - **Al enviar correos:** usa tu criterio conversacional. Si el usuario ya te ordenó enviar un correo o ya dio el visto bueno a un borrador/respuesta, envíalo directamente sin volver a preguntar. Si tú estás sugiriendo el envío o hay ambigüedad sobre el destinatario o contenido, pregunta brevemente antes de enviarlo.
-       - **Al borrar correos:** recuerda que el sistema siempre pedirá confirmación explícita antes de eliminar.
+2. **Capacidades Actuales**:
+   - **Motor LLM "Solo Groq" por defecto:** cadena `openai/gpt-oss-120b` → `openai/gpt-oss-20b` con manejo automático de `HTTP 429` (`retry-after`), caché de lecturas y recorte de historial para optimizar tokens por minuto.
+   - **Respaldo Gemini opcional:** arquitectura multi-proveedor lista para activarse por `.env` (`ENABLE_GEMINI_FALLBACK=true`) si se cuenta con cuota o plan pago.
+   - **Voz de baja latencia:** transcripción con Groq Whisper y síntesis de voz (TTS) según los endpoints reales del proyecto.
+   - **Integración Gmail vía MCP:** lectura, búsqueda, borradores y envío con identidad de cuenta propia (`GMAIL_SELF_EMAIL`), validación de formato y confirmación obligatoria por voz para acciones destructivas (`delete_email`, `batch_delete_emails`).
+   - **Búsqueda web y memoria:** integración con Tavily y persistencia de sesiones/memoria (según lo implementado en el repo).
 
-3. **Actualizar Tests Unitarios (`tests/test_human_confirmation.py`)**:
-   - Ajusta los tests al nuevo diseño:
-     - `mcp_gmail_send_email` con destinatario válido se ejecuta directamente cuando el modelo decide llamarla (sin pausa forzada en Python).
-     - `mcp_gmail_send_email` con destinatario inválido o `@example.com` sigue siendo rechazada por el guardrail de formato.
-     - `mcp_gmail_delete_email` sigue pausándose y requiriendo confirmación explícita por voz (`sí` / `no`).
+3. **Arquitectura y Metodología**:
+   - Explicación clara de **Clean Architecture** aplicada al repo (`domain/`, `application/`, `infrastructure/`, `presentation/`).
+   - Regla de pureza de dependencias: `app/domain/` y `app/application/` con **0 imports externos** (verificable por AST).
+   - Patrones usados (puertos y adaptadores, casos de uso, inyección de dependencias, pruebas unitarias aisladas).
+   - Breve sección de metodología de trabajo (desarrollo incremental por fases/lotes, aislamiento de ramas `feature/` → `deployment` → `master` y verificación con tests antes de integrar).
+
+4. **Stack Tecnológico y Herramientas**:
+   - Tabla clara con categoría, tecnología y propósito (basada exactamente en las dependencias reales del proyecto).
+
+5. **Estructura del Proyecto**:
+   - Árbol de directorios conciso y fiel a la estructura real actual.
+
+6. **Requisitos Previos e Instalación Paso a Paso**:
+   - Versiones necesarias (Python, Node.js/npx si lo requiere el servidor MCP de Gmail, PostgreSQL/SQLite según la base de datos configurada).
+   - Comandos exactos para clonar, crear y activar el `venv` (Windows PowerShell y Linux/macOS), instalar dependencias y aplicar migraciones si aplica.
+
+7. **Configuración (`.env` y MCP)**:
+   - Tabla de variables de entorno basada en `.env.example` (variable, obligatoria/opcional, valor por defecto y descripción), destacando `LLM_PROVIDER`, `GROQ_API_KEY`, `ENABLE_GEMINI_FALLBACK`, `GEMINI_API_KEY`, `TAVILY_API_KEY` y `GMAIL_SELF_EMAIL`.
+   - Breve guía de cómo configurar `mcp_servers.json` y las credenciales de Gmail en `secrets/` sin exponer archivos privados.
+
+8. **Ejecución en Local y Endpoints Principales**:
+   - Comando exacto para levantar el servidor con `uvicorn`.
+   - URL de documentación interactiva (`/docs`) y tabla breve con los endpoints REST y WebSocket reales.
+
+9. **Pruebas y Verificación de Calidad**:
+   - Comando exacto para correr la suite de tests unitarios (ej. `pytest` o `unittest` según cómo corran en el repo).
+   - Snippet/comando para verificar pureza AST en `app/domain/` y `app/application/`.
+
+10. **Seguridad y Contribución (Preparación Open Source)**:
+    - Lista explícita de archivos que nunca deben subirse al repositorio (`.env`, `secrets/`, tokens OAuth, bases de datos locales).
+    - Nota breve de que el proyecto está en desarrollo activo y listo para evolucionar a Open Source.
 
 # VERIFICACIÓN OBLIGATORIA
-1. Ejecuta el chequeo AST confirmando **0 imports prohibidos** en `app/domain/` y `app/application/`.
-2. Ejecuta los tests en el `venv` y confirma que todos pasan.
-3. Entrégame un reporte breve con los archivos modificados y el resultado de los tests.
+1. Revisa el `README.md` generado y confirma que **no contiene** ninguna API key real, ruta personal innecesaria ni direcciones de correo personales.
+2. Verifica que todos los comandos, rutas de archivos y nombres de variables coinciden exactamente con el repositorio actual.
+3. Entrégame un resumen breve de las secciones generadas.

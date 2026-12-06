@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     GROQ_FALLBACK_MODELS: str = "openai/gpt-oss-20b"
     GROQ_TIMEOUT_SECONDS: float = 18.0
     GEMINI_API_KEY: str = ""
+    ENABLE_GEMINI_FALLBACK: bool = False
     GEMINI_MODEL: str = "gemini-4-hydrogen"
     GEMINI_FALLBACK_MODELS: str = ""
     GEMINI_TIMEOUT_SECONDS: float = 18.0

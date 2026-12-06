@@ -159,7 +159,10 @@ class OpenAICompatibleLLMAdapter(LLMProviderPort):
     ) -> tuple[dict[str, Any], str]:
         if not candidates:
             raise LLMProviderError(
-                f"No quedan modelos disponibles en {self._provider_name} para esta petición."
+                "Groq alcanzó temporalmente el límite por minuto. "
+                "Espera unos segundos e intenta de nuevo."
+                if self._provider_name.lower() == "groq"
+                else f"No quedan modelos disponibles en {self._provider_name} para esta petición."
             )
 
         url = f"{self._base_url}/chat/completions"
@@ -169,6 +172,7 @@ class OpenAICompatibleLLMAdapter(LLMProviderPort):
         }
 
         last_exc: Exception | None = None
+        saw_rate_limit = False
         for idx, model_id in enumerate(candidates):
             body: dict[str, Any] = {
                 "model": model_id,
@@ -214,6 +218,8 @@ class OpenAICompatibleLLMAdapter(LLMProviderPort):
 
                 has_next = idx + 1 < len(candidates)
                 if status_code in RETRYABLE_HTTP_STATUS:
+                    if status_code == 429:
+                        saw_rate_limit = True
                     if exhausted_models is not None and status_code in EXHAUSTING_HTTP_STATUS:
                         exhausted_models.add(model_id)
                     err = LLMProviderError(
@@ -269,6 +275,11 @@ class OpenAICompatibleLLMAdapter(LLMProviderPort):
             " -> ".join(candidates),
             last_exc,
         )
+        if saw_rate_limit and self._provider_name.lower() == "groq":
+            raise LLMProviderError(
+                "Groq alcanzó temporalmente el límite por minuto. "
+                "Espera unos segundos e intenta de nuevo."
+            ) from last_exc
         raise LLMProviderError(
             f"No se pudo obtener respuesta de {self._provider_name} en este momento."
         ) from last_exc
