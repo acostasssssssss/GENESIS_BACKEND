@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import logging
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -179,6 +180,32 @@ def resolve_cli_agent_executable(configured_command: str | None = None) -> str:
     return cmd
 
 
+def _kill_process_tree(proc: subprocess.Popen[str]) -> None:
+    """Termina el proceso y todo su árbol de hijos en Windows y cierra los pipes."""
+    try:
+        if sys.platform == "win32":
+            subprocess.run(
+                ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+        else:
+            proc.kill()
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+    finally:
+        for pipe in (proc.stdout, proc.stderr):
+            if pipe is not None:
+                try:
+                    pipe.close()
+                except Exception:
+                    pass
+
+
 def _run_subprocess_sync(
     args: list[str] | str,
     *,
@@ -186,20 +213,31 @@ def _run_subprocess_sync(
     timeout: int,
     shell: bool = False,
 ) -> tuple[int, str]:
-    completed = subprocess.run(
+    proc = subprocess.Popen(
         args,
         cwd=cwd,
         shell=shell,
-        capture_output=True,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
         encoding="utf-8",
         errors="replace",
-        timeout=timeout,
     )
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_process_tree(proc)
+        try:
+            proc.wait(timeout=3)
+        except Exception:
+            pass
+        raise
+
     combined = "\n".join(
-        part for part in (completed.stdout, completed.stderr) if part and part.strip()
+        part for part in (stdout, stderr) if part and part.strip()
     )
-    return int(completed.returncode), strip_ansi(combined)
+    return int(proc.returncode or 0), strip_ansi(combined)
 
 
 class DevRegisterProjectSkill(BaseSkillPort):
@@ -341,14 +379,17 @@ class DevRunCommandSkill(BaseSkillPort):
             use_shell = True
 
         try:
-            exit_code, full_output = await asyncio.to_thread(
-                _run_subprocess_sync,
-                shell_cmd,
-                cwd=str(resolved_cwd),
-                timeout=timeout_s,
-                shell=use_shell,
+            exit_code, full_output = await asyncio.wait_for(
+                asyncio.to_thread(
+                    _run_subprocess_sync,
+                    shell_cmd,
+                    cwd=str(resolved_cwd),
+                    timeout=timeout_s,
+                    shell=use_shell,
+                ),
+                timeout=timeout_s + 10,
             )
-        except subprocess.TimeoutExpired:
+        except (subprocess.TimeoutExpired, TimeoutError, asyncio.TimeoutError):
             return {
                 "error": f"El comando superó el tiempo límite de {timeout_s} segundos.",
                 "command": command,
@@ -445,28 +486,41 @@ class DevRunCliAgentSkill(BaseSkillPort):
 
         agent_exe = resolve_cli_agent_executable()
         continue_flag = (settings.CLI_AGENT_CONTINUE_FLAG or "-c").strip()
-        timeout_s = int(settings.CLI_AGENT_TIMEOUT_SECONDS or 180)
+        timeout_s = int(settings.CLI_AGENT_TIMEOUT_SECONDS or 120)
+        raw_extra = (settings.CLI_AGENT_EXTRA_ARGS or "").strip()
+        extra_args = shlex.split(raw_extra) if raw_extra else []
 
         cmd_args: list[str] = [agent_exe]
         if continue_session and continue_flag:
             cmd_args.append(continue_flag)
+        cmd_args.extend(extra_args)
+
+        if (
+            Path(agent_exe).stem.lower() == "agy"
+            and "--print-timeout" not in extra_args
+        ):
+            cmd_args.extend(["--print-timeout", f"{timeout_s}s"])
+
         cmd_args.extend(["-p", effective_prompt])
 
         try:
-            exit_code, full_output = await asyncio.to_thread(
-                _run_subprocess_sync,
-                cmd_args,
-                cwd=str(project_dir),
-                timeout=timeout_s,
-                shell=False,
+            exit_code, full_output = await asyncio.wait_for(
+                asyncio.to_thread(
+                    _run_subprocess_sync,
+                    cmd_args,
+                    cwd=str(project_dir),
+                    timeout=timeout_s,
+                    shell=False,
+                ),
+                timeout=timeout_s + 10,
             )
         except FileNotFoundError:
             return {
                 "error": f"No se encontró el agente CLI '{agent_exe}' en el PATH del sistema."
             }
-        except subprocess.TimeoutExpired:
+        except (subprocess.TimeoutExpired, TimeoutError, asyncio.TimeoutError):
             return {
-                "error": f"El agente CLI superó el límite de {timeout_s} segundos.",
+                "error": f"El agente CLI superó el límite de {timeout_s} segundos y fue detenido.",
                 "project": label_project,
             }
         except Exception as exc:

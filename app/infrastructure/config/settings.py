@@ -39,6 +39,7 @@ class Settings(BaseSettings):
     GMAIL_SELF_EMAIL: str = ""
     CLI_AGENT_COMMAND: str = "ag"
     CLI_AGENT_CONTINUE_FLAG: str = "-c"
+    CLI_AGENT_EXTRA_ARGS: str = "--output-format text --mode auto"
     CLI_AGENT_TIMEOUT_SECONDS: int = 180
     CONSOLE_COMMAND_TIMEOUT_SECONDS: int = 60
 

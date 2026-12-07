@@ -170,28 +170,44 @@ class TestDevConsoleSkills(unittest.IsolatedAsyncioTestCase):
             prompt_file = Path(tmp) / "tarea.txt"
             prompt_file.write_text("Arregla los tests", encoding="utf-8")
 
-            fake_proc = subprocess.CompletedProcess(
-                args=["cmd"],
-                returncode=0,
-                stdout="\x1b[32mAll 12 tests passed\x1b[0m",
-                stderr="",
-            )
-            with patch.object(dev_console_tools.subprocess, "run", return_value=fake_proc) as mock_run:
+            class _FakePopen:
+                def __init__(self, stdout: str, stderr: str = "", returncode: int = 0, pid: int = 4321) -> None:
+                    self._stdout = stdout
+                    self._stderr = stderr
+                    self.returncode = returncode
+                    self.pid = pid
+                    self.stdout = None
+                    self.stderr = None
+
+                def communicate(self, timeout: int | None = None) -> tuple[str, str]:
+                    return self._stdout, self._stderr
+
+                def wait(self, timeout: int | None = None) -> int:
+                    return self.returncode
+
+                def kill(self) -> None:
+                    pass
+
+            with patch.object(
+                dev_console_tools.subprocess,
+                "Popen",
+                return_value=_FakePopen("\x1b[32mAll 12 tests passed\x1b[0m"),
+            ) as mock_popen:
                 cmd_res = await run_cmd.execute(ctx, command="git status", project_name="MiRepo")
                 self.assertEqual(cmd_res["status"], "ok")
                 self.assertEqual(cmd_res["exit_code"], 0)
                 self.assertEqual(cmd_res["output"], "All 12 tests passed")
-                mock_run.assert_called_once()
+                self.assertEqual(mock_popen.call_args.kwargs.get("stdin"), subprocess.DEVNULL)
 
-            fake_agent_proc = subprocess.CompletedProcess(
-                args=["agy"],
-                returncode=0,
-                stdout="Refactor completado con éxito.",
-                stderr="",
-            )
             with (
                 patch.object(dev_console_tools, "resolve_cli_agent_executable", return_value="agy.exe"),
-                patch.object(dev_console_tools.subprocess, "run", return_value=fake_agent_proc) as mock_agent,
+                patch.object(dev_console_tools.settings, "CLI_AGENT_EXTRA_ARGS", "--output-format text --mode auto"),
+                patch.object(dev_console_tools.settings, "CLI_AGENT_TIMEOUT_SECONDS", 120),
+                patch.object(
+                    dev_console_tools.subprocess,
+                    "Popen",
+                    return_value=_FakePopen("Refactor completado con éxito."),
+                ) as mock_agent,
             ):
                 res_text = await run_cli.execute(
                     ctx,
@@ -201,7 +217,21 @@ class TestDevConsoleSkills(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertEqual(res_text["status"], "ok")
                 called_args = mock_agent.call_args[0][0]
-                self.assertEqual(called_args, ["agy.exe", "-p", "Revisa los logs"])
+                self.assertEqual(
+                    called_args,
+                    [
+                        "agy.exe",
+                        "--output-format",
+                        "text",
+                        "--mode",
+                        "auto",
+                        "--print-timeout",
+                        "120s",
+                        "-p",
+                        "Revisa los logs",
+                    ],
+                )
+                self.assertEqual(mock_agent.call_args.kwargs.get("stdin"), subprocess.DEVNULL)
 
                 res_file = await run_cli.execute(
                     ctx,
@@ -211,11 +241,70 @@ class TestDevConsoleSkills(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertEqual(res_file["status"], "ok")
                 called_args_2 = mock_agent.call_args[0][0]
-                self.assertEqual(called_args_2, ["agy.exe", "-c", "-p", "Arregla los tests"])
+                self.assertEqual(
+                    called_args_2,
+                    [
+                        "agy.exe",
+                        "-c",
+                        "--output-format",
+                        "text",
+                        "--mode",
+                        "auto",
+                        "--print-timeout",
+                        "120s",
+                        "-p",
+                        "Arregla los tests",
+                    ],
+                )
 
             last = await get_out.execute(ctx, project_name="MiRepo")
             self.assertEqual(last["status"], "ok")
             self.assertIn("Refactor completado", last["output"])
+
+    async def test_cli_agent_timeout_invokes_taskkill_and_returns_clean_error(self) -> None:
+        mem_repo = _InMemoryRepo()
+        ctx = SkillContext(session_id="s-timeout", memory_repo=mem_repo)
+        reg_skill = DevRegisterProjectSkill()
+        run_cli = DevRunCliAgentSkill()
+
+        class _HangingPopen:
+            def __init__(self, *args: Any, **kwargs: Any) -> None:
+                self.pid = 7777
+                self.returncode = None
+                self.stdout = None
+                self.stderr = None
+
+            def communicate(self, timeout: int | None = None) -> tuple[str, str]:
+                raise subprocess.TimeoutExpired(cmd="agy.exe", timeout=timeout or 1)
+
+            def wait(self, timeout: int | None = None) -> int:
+                return -1
+
+            def kill(self) -> None:
+                pass
+
+        with tempfile.TemporaryDirectory() as tmp:
+            await reg_skill.execute(ctx, name="CrediTrack", path=tmp)
+            with (
+                patch.object(dev_console_tools, "resolve_cli_agent_executable", return_value="agy.exe"),
+                patch.object(dev_console_tools.settings, "CLI_AGENT_TIMEOUT_SECONDS", 120),
+                patch.object(dev_console_tools.subprocess, "Popen", side_effect=_HangingPopen),
+                patch.object(dev_console_tools.subprocess, "run") as mock_taskkill,
+            ):
+                res = await run_cli.execute(
+                    ctx,
+                    project_name="CrediTrack",
+                    prompt_text="Analiza creditrack_mobile",
+                )
+
+        self.assertIn("error", res)
+        self.assertIn("120 segundos", res["error"])
+        mock_taskkill.assert_called_once_with(
+            ["taskkill", "/PID", "7777", "/T", "/F"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
 
     async def test_destructive_dev_run_command_requires_confirmation_in_process_chat(
         self,

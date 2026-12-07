@@ -1,71 +1,15 @@
-# ROL Y CONTEXTO
-Actúa como un Arquitecto Backend Senior especialista en Python 3.12, FastAPI y Clean Architecture en:
-`C:\Users\carlos\Desktop\404-API-PY\GENESIS\GENESIS_BACKEND`
+Aprobado, aplica la corrección siguiendo estas precisiones para mantener compatibilidad Open Source y Clean Architecture:
 
-Ejecutaremos la **Fase 12 — Lote 12.2: Skill `dev_console` (Proyectos en Memoria + Consola + Puente con Agente CLI `ag` / `ag -c`)**.
+1. **En `app/infrastructure/tools/dev_console_tools.py` (`_run_subprocess_sync`):**
+   - Cambia `subprocess.run` por `subprocess.Popen` con `stdin=subprocess.DEVNULL`, `stdout=subprocess.PIPE`, `stderr=subprocess.PIPE`.
+   - Al vencer el timeout en Windows, ejecuta `taskkill /PID <pid> /T /F` (con `stdout=DEVNULL, stderr=DEVNULL`) para cerrar el árbol completo de procesos hijos, luego cierra los pipes y lanza `subprocess.TimeoutExpired` limpiamente.
+   - Envuelve la llamada en `asyncio.wait_for(asyncio.to_thread(...), timeout=timeout + 10)` como red de seguridad para que el WebSocket del HUD reciba un error limpio si el hilo se retrasa.
 
-# REGLA ESTRICTA DE ALCANCE
-- **REGLA DE DEPENDENCIA ESTRICTA:** `app/domain/` y `app/application/` deben mantener **0 imports externos** (solo stdlib y módulos internos).
-- **NO** toques `alembic/`, modelos ORM, `mcp_servers.json`, `wake_word_adapter.py` ni `openai_compatible_adapter.py`.
-- **NO** instales paquetes pip nuevos (usa únicamente stdlib: `subprocess`, `asyncio`, `shutil`, `pathlib`, `re`, `json`, `os`).
-- Inspecciona primero:
-  - Cómo funciona la memoria actual del proyecto (categoría `proyecto`, repositorio y herramientas de memoria existentes) para **reutilizarla** y no crear una base de datos paralela.
-  - `app/infrastructure/config/settings.py`, `.env` y `.env.example`
-  - `app/application/services/skill_router.py`
-  - `app/application/use_cases/process_chat.py`
-  - `app/infrastructure/skills/registry.py`
-  - `app/infrastructure/config/prompts.py`
-  - Ejecuta en PowerShell una consulta rápida (`Get-Command ag` / `where.exe ag`) para confirmar si `ag` es un ejecutable, `.cmd`/`.ps1` o alias de PowerShell en este equipo, y así elegir la invocación correcta en Windows.
+2. **Flags no-interactivos configurables (`settings.py`, `.env`, `.env.example` y `dev_console_tools.py`):**
+   - Agrega `CLI_AGENT_EXTRA_ARGS: str = "--output-format text --mode auto"` en `settings.py` y `.env.example` (para que otro usuario pueda ajustarlo si usa otro CLI).
+   - Cuando el comando sea `agy`, añade automáticamente `--print-timeout <CLI_AGENT_TIMEOUT_SECONDS>s` si no viene ya en `CLI_AGENT_EXTRA_ARGS`.
+   - Ajusta `CLI_AGENT_TIMEOUT_SECONDS` a `120` en `.env` (2 minutos suele alcanzar bien para análisis de proyectos sin dejar esperando demasiado).
 
-# TAREAS A IMPLEMENTAR
-
-1. **Configuración adaptable en `settings.py`, `.env` y `.env.example`**:
-   - Agrega las variables (con defaults seguros):
-     - `CLI_AGENT_COMMAND: str = "ag"`
-     - `CLI_AGENT_CONTINUE_FLAG: str = "-c"`
-     - `CLI_AGENT_TIMEOUT_SECONDS: int = 180`
-     - `CONSOLE_COMMAND_TIMEOUT_SECONDS: int = 60`
-   - Documéntalas en `.env.example` con una nota breve indicando que pueden cambiarse a cualquier agente CLI (`ag`, `gemini`, `claude`, etc.).
-
-2. **Skill `dev_console` (`app/infrastructure/tools/dev_console_tools.py`)**:
-   - **Utilidades internas:**
-     - `strip_ansi(text: str) -> str`: elimina secuencias ANSI de color/cursor para entregar texto limpio y ahorrar tokens en Groq.
-     - `compact_output(text: str, max_chars: int = 2800) -> str`: si la salida excede `max_chars`, conserva el encabezado y el tramo final (donde suelen estar los resultados y errores) indicando cuántos caracteres se omitieron.
-     - Almacén en memoria de las últimas salidas (`_LAST_OUTPUTS` por proyecto y `"__latest__"`), guardando comando, proyecto, `exit_code`, timestamp y salida completa limpia.
-     - `is_destructive_command(command: str) -> bool`: detecta comandos peligrosos/irreversibles (`rm -rf`, `remove-item -recurse`, `del /s`, `rmdir /s`, `format `, `shutdown`, `git reset --hard`, `git push --force`, `git push -f`, `drop database`).
-   - **Herramientas a registrar (solo en `GENESIS_MODE=local`, siguiendo el patrón exacto de `registry.py`):**
-     1. `dev_register_project(name: str, path: str, commands: str = "", notes: str = "")`:
-        - Valida que `path` exista como directorio en el equipo.
-        - Guarda o actualiza el proyecto usando el sistema de memoria existente bajo la categoría `proyecto` (formato estructurado legible para que se vea limpio en el panel `MEMORIA` del HUD, incluyendo nombre, ruta raíz, comandos frecuentes y notas).
-     2. `dev_list_projects()`:
-        - Consulta los proyectos guardados en memoria (categoría `proyecto`) y devuelve una lista compacta con nombre, ruta y comandos frecuentes.
-     3. `dev_run_command(command: str, project_name: str = "", cwd: str = "")`:
-        - Resuelve el directorio de trabajo (`cwd`) a partir de `project_name` en memoria o del parámetro `cwd` (validando que exista).
-        - Ejecuta el comando de forma asíncrona (`asyncio.to_thread` con `subprocess.run`, `encoding="utf-8"`, `errors="replace"`, `timeout=CONSOLE_COMMAND_TIMEOUT_SECONDS`) sin bloquear el event loop de FastAPI.
-        - Limpia códigos ANSI, guarda la salida completa en `_LAST_OUTPUTS` y devuelve `exit_code` + salida compactada.
-     4. `dev_run_cli_agent(project_name: str, prompt_text: str = "", prompt_file: str = "", continue_session: bool = False)`:
-        - Resuelve la ruta del proyecto desde la memoria de proyectos (o acepta ruta directa si se pasó una ruta existente).
-        - Obtiene el prompt ya sea desde `prompt_text` o leyendo `prompt_file` (ruta relativa dentro del proyecto o absoluta). Si ambos vienen vacíos, devuelve un mensaje claro pidiendo el prompt o el archivo.
-        - Invoca `CLI_AGENT_COMMAND` (agregando `CLI_AGENT_CONTINUE_FLAG` si `continue_session=True`) dentro del directorio del proyecto, pasando el prompt de forma segura (sin romper comillas ni saltos de línea, pasando por `stdin` o argumento según cómo lo acepte `ag` en este equipo; asegúrate de usar la forma verificada en el paso de inspección y respetar alias de PowerShell si `ag` está definido en el perfil).
-        - Captura `stdout` + `stderr` con `CLI_AGENT_TIMEOUT_SECONDS`, limpia códigos ANSI, guarda la salida completa en `_LAST_OUTPUTS` y devuelve un bloque compacto con `exit_code` y el resultado para que GÉNESIS lo resuma de forma hablada.
-     5. `dev_get_last_output(project_name: str = "", tail_chars: int = 3000)`:
-        - Recupera la última salida registrada en `_LAST_OUTPUTS` (del proyecto indicado o la más reciente) para que GÉNESIS pueda resumir lo que hizo el agente o responder preguntas de seguimiento sobre el resultado.
-
-3. **Confirmación de seguridad en `process_chat.py` y conexión en `SkillRouter`**:
-   - En `process_chat.py`: cuando el modelo intente ejecutar `dev_run_command` y `is_destructive_command(args["command"])` sea `True`, activa el mismo flujo de confirmación por voz existente (`sí` / `no`). Los comandos normales (tests, `git status`, builds) y `dev_run_cli_agent` se ejecutan directamente sin trabas.
-   - En `app/application/services/skill_router.py`: agrega el grupo `dev_console` con las 5 nuevas herramientas. Actívalo cuando el mensaje (o los últimos 2 turnos) mencione términos como `proyecto`, `proyectos`, `consola`, `terminal`, `cmd`, `powershell`, `comando`, `ejecuta`, `corre`, `test`, `tests`, `pytest`, `unittest`, `npm`, `cargo`, `git`, `build`, `compila`, `agente`, `gemini`, `ag`, `prompt`, `resumen`, `salida`, `error`.
-
-4. **Nota breve en `prompts.py`**:
-   - Agrega 2–3 líneas concisas indicando que GÉNESIS puede registrar/consultar proyectos en memoria, ejecutar comandos de consola en sus rutas y enviar prompts al agente de consola (`ag` / `ag -c` para continuar sesión), resumiendo siempre los resultados en lenguaje hablado y natural sin leer trazas técnicas crudas a menos que se le pidan.
-
-5. **Tests Unitarios (`tests/test_dev_console_skill.py`)**:
-   - Verifica `strip_ansi`, `compact_output` e `is_destructive_command` (detecta `git reset --hard`, `rm -rf`, y permite `pytest`, `git status`, `npm run build`).
-   - Verifica `SkillRouter` incluye `dev_console` (y excluye `mcp_gmail_*`) ante órdenes de proyectos/consola/agente CLI.
-   - Verifica `dev_register_project` y `dev_list_projects` integrados con la memoria (categoría `proyecto`).
-   - Verifica `dev_run_command`, `dev_run_cli_agent` (con `prompt_text`, con `prompt_file` en un directorio temporal, y con `continue_session=True` agregando `-c`) y `dev_get_last_output` mockeando `subprocess.run`.
-   - Verifica que `dev_run_command` con comando destructivo exige confirmación en `process_chat.py`.
-
-# VERIFICACIÓN OBLIGATORIA
-1. Ejecuta el chequeo AST confirmando **0 imports prohibidos** en `app/domain/` y `app/application/`.
-2. Ejecuta toda la suite de tests en el `venv` y confirma que todos pasan.
-3. Entrégame un reporte breve indicando cómo detectó el comando `ag` en este equipo, los archivos creados/modificados y el total de tests pasando.
+3. **Tests y verificación obligatoria:**
+   - Actualiza `tests/test_dev_console_skill.py` verificando `stdin=subprocess.DEVNULL`, los flags extra / `--print-timeout` y que ante timeout en Windows se invoque `taskkill /T /F` y se devuelva un mensaje claro.
+   - Ejecuta el chequeo AST (0 imports prohibidos en `app/domain/` y `app/application/`) y toda la suite de tests en el `venv`.
