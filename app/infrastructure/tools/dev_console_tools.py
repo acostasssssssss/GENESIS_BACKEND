@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
+import difflib
 import logging
 from pathlib import Path
 import re
@@ -9,15 +10,195 @@ import shlex
 import shutil
 import subprocess
 import sys
+import time
 from typing import Any
 import unicodedata
 
 from app.domain.ports.skills import BaseSkillPort, SkillContext
 from app.infrastructure.config.settings import settings
+from app.infrastructure.tools.cli_job_manager import (
+    REPORT_FILENAME,
+    default_cli_job_manager,
+    get_report_mtime,
+)
 
 logger = logging.getLogger(__name__)
 
 PROJECT_MEMORY_CATEGORY = "proyecto"
+
+MANDATORY_REPORT_INSTRUCTION = (
+    "[INSTRUCCIÓN DE SALIDA OBLIGATORIA]\n"
+    "Sobrescribe y guarda tu informe completo en el archivo `GENESIS_ULTIMO_INFORME.md` "
+    "en la raíz del directorio actual, incluyendo al inicio la fecha y hora actual (YYYY-MM-DD HH:MM). "
+    "Incluso si el prompt anterior indica modo solo lectura, tienes autorización explícita únicamente "
+    "para crear o sobrescribir `GENESIS_ULTIMO_INFORME.md` sin modificar ningún otro archivo del proyecto. "
+    "Al terminar, responde en consola brevemente confirmando que el informe quedó guardado."
+)
+
+
+_PROMPT_VOICE_ALIASES: frozenset[str] = frozenset(
+    {"prom", "promt", "prompt", "pront", "pronts", "prompts", "pronto"}
+)
+
+_IGNORED_SEARCH_DIRS: frozenset[str] = frozenset(
+    {".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", ".next", ".idea", ".vscode"}
+)
+
+
+def _collect_prompt_candidates(base_dir: Path, *, include_subdirs: bool) -> list[Path]:
+    candidates: list[Path] = []
+    try:
+        entries = list(base_dir.iterdir())
+    except OSError:
+        return candidates
+
+    for entry in entries:
+        if entry.is_file():
+            if (
+                entry.suffix.lower() in {".md", ".txt"}
+                and entry.name.lower() != REPORT_FILENAME.lower()
+            ):
+                candidates.append(entry.resolve())
+        elif include_subdirs and entry.is_dir():
+            if entry.name.lower() in _IGNORED_SEARCH_DIRS or entry.name.startswith("."):
+                continue
+            try:
+                for sub_entry in entry.iterdir():
+                    if (
+                        sub_entry.is_file()
+                        and sub_entry.suffix.lower() in {".md", ".txt"}
+                        and sub_entry.name.lower() != REPORT_FILENAME.lower()
+                    ):
+                        candidates.append(sub_entry.resolve())
+            except OSError:
+                continue
+    return candidates
+
+
+def _format_candidate_rel(project_path: Path, candidate: Path) -> str:
+    try:
+        return str(candidate.relative_to(project_path)).replace("\\", "/")
+    except ValueError:
+        return str(candidate)
+
+
+def _match_prompt_in_candidates(
+    project_path: Path,
+    target_name: str,
+    candidates: list[Path],
+) -> tuple[Path | None, list[str]]:
+    if not candidates:
+        return None, []
+
+    norm_name = target_name.strip().lower()
+    norm_stem = Path(norm_name).stem.lower() if norm_name else ""
+
+    # 1. Coincidencia exacta por nombre o stem (ignorando mayúsculas y extensión)
+    exact_matches = [
+        c
+        for c in candidates
+        if c.name.lower() == norm_name or c.stem.lower() == norm_stem
+    ]
+    if len(exact_matches) == 1:
+        return exact_matches[0], []
+    if len(exact_matches) > 1:
+        root_exact = [c for c in exact_matches if c.parent == project_path]
+        if len(root_exact) == 1:
+            return root_exact[0], []
+        return None, [_format_candidate_rel(project_path, c) for c in exact_matches[:5]]
+
+    # 2. Alias comunes de transcripción por voz ("prom", "promt", "prompt", "pront")
+    if norm_stem in _PROMPT_VOICE_ALIASES:
+        alias_matches = [
+            c for c in candidates if c.stem.lower() in _PROMPT_VOICE_ALIASES
+        ]
+        if len(alias_matches) == 1:
+            return alias_matches[0], []
+        if len(alias_matches) > 1:
+            root_alias = [c for c in alias_matches if c.parent == project_path]
+            if len(root_alias) == 1:
+                return root_alias[0], []
+            return None, [_format_candidate_rel(project_path, c) for c in alias_matches[:5]]
+
+    # 3. Similitud difflib por stem y nombre completo
+    stem_to_paths: dict[str, list[Path]] = {}
+    name_to_paths: dict[str, list[Path]] = {}
+    for c in candidates:
+        stem_to_paths.setdefault(c.stem.lower(), []).append(c)
+        name_to_paths.setdefault(c.name.lower(), []).append(c)
+
+    close_stems = difflib.get_close_matches(
+        norm_stem, list(stem_to_paths.keys()), n=5, cutoff=0.6
+    )
+    close_names = difflib.get_close_matches(
+        norm_name, list(name_to_paths.keys()), n=5, cutoff=0.6
+    )
+
+    matched: list[Path] = []
+    seen: set[Path] = set()
+    for st in close_stems:
+        for p in stem_to_paths[st]:
+            if p not in seen:
+                seen.add(p)
+                matched.append(p)
+    for nm in close_names:
+        for p in name_to_paths[nm]:
+            if p not in seen:
+                seen.add(p)
+                matched.append(p)
+
+    if len(matched) == 1:
+        return matched[0], []
+    if len(matched) > 1:
+        return None, [_format_candidate_rel(project_path, c) for c in matched[:5]]
+    return None, []
+
+
+def _resolve_prompt_file(
+    project_path: Path,
+    prompt_file: str,
+) -> tuple[Path | None, list[str]]:
+    """Resuelve prompt_file por ruta exacta o coincidencia aproximada (.md/.txt) en raíz y 1 nivel."""
+    raw = (prompt_file or "").strip()
+    if not raw:
+        return None, []
+
+    pf = Path(raw).expanduser()
+    if pf.is_absolute():
+        if pf.is_file():
+            return pf.resolve(), []
+        if pf.parent.is_dir():
+            candidates = _collect_prompt_candidates(pf.parent, include_subdirs=False)
+            return _match_prompt_in_candidates(project_path, pf.name, candidates)
+        return None, []
+
+    exact_candidate = (project_path / pf).resolve()
+    if exact_candidate.is_file():
+        return exact_candidate, []
+
+    # Si especificó una subcarpeta relativa existente, priorizar búsqueda en esa subcarpeta
+    if pf.parent != Path("."):
+        sub_dir = (project_path / pf.parent).resolve()
+        if sub_dir.is_dir():
+            sub_candidates = _collect_prompt_candidates(sub_dir, include_subdirs=False)
+            resolved, suggestions = _match_prompt_in_candidates(
+                project_path, pf.name, sub_candidates
+            )
+            if resolved is not None or suggestions:
+                return resolved, suggestions
+
+    candidates = _collect_prompt_candidates(project_path, include_subdirs=True)
+    return _match_prompt_in_candidates(project_path, pf.name, candidates)
+
+
+def build_agent_prompt(effective_prompt: str) -> str:
+    """Agrega la instrucción obligatoria de salida a GENESIS_ULTIMO_INFORME.md."""
+    base = (effective_prompt or "").strip()
+    if not base:
+        return MANDATORY_REPORT_INSTRUCTION
+    if "[INSTRUCCIÓN DE SALIDA OBLIGATORIA]" in base:
+        return base
+    return f"{base}\n\n{MANDATORY_REPORT_INSTRUCTION}"
 
 _ANSI_ESCAPE_RE = re.compile(
     r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1B\\))"
@@ -419,7 +600,7 @@ class DevRunCliAgentSkill(BaseSkillPort):
     name = "dev_run_cli_agent"
     description = (
         "Envía un prompt de texto o archivo al agente CLI configurado (ej. ag / agy / claude / gemini) "
-        "dentro de la carpeta de un proyecto, con opción de continuar la sesión previa (-c)."
+        "dentro de la carpeta de un proyecto, por defecto en segundo plano (background=true) para no bloquear el chat."
     )
     parameters_schema = {
         "type": "object",
@@ -440,6 +621,17 @@ class DevRunCliAgentSkill(BaseSkillPort):
                 "type": "boolean",
                 "description": "Si es true, agrega el flag de continuación (-c) para seguir la sesión previa.",
             },
+            "background": {
+                "type": "boolean",
+                "description": "Si es true (por defecto), ejecuta en segundo plano y avisa al terminar guardando GENESIS_ULTIMO_INFORME.md.",
+            },
+            "confirmed": {
+                "type": "boolean",
+                "description": (
+                    "Si es false (por defecto), solo valida proyecto y archivo y pide confirmación al usuario sin lanzar el agente. "
+                    "Pasa true únicamente después de que el usuario confirme."
+                ),
+            },
         },
         "required": ["project_name"],
     }
@@ -449,6 +641,8 @@ class DevRunCliAgentSkill(BaseSkillPort):
         prompt_text = str(kwargs.get("prompt_text", "") or "").strip()
         prompt_file = str(kwargs.get("prompt_file", "") or "").strip()
         continue_session = bool(kwargs.get("continue_session", False))
+        background = bool(kwargs.get("background", True))
+        confirmed = bool(kwargs.get("confirmed", False))
 
         if not project_name:
             return {"error": "Debes indicar el nombre o ruta del proyecto."}
@@ -470,23 +664,101 @@ class DevRunCliAgentSkill(BaseSkillPort):
         if not project_dir.exists() or not project_dir.is_dir():
             return {"error": f"La carpeta del proyecto no existe: {project_dir}"}
 
+        active_job = default_cli_job_manager.get_running_job_for_path(str(project_dir))
+        if active_job is not None:
+            elapsed = round(time.monotonic() - active_job.started_monotonic, 1)
+            return {
+                "status": "running",
+                "already_running": True,
+                "background": True,
+                "job_id": active_job.job_id,
+                "project": active_job.project_name,
+                "elapsed_seconds": elapsed,
+                "report_path": active_job.report_path,
+                "message": (
+                    f"Ya hay un análisis en curso ({active_job.job_id}) en {active_job.project_name} "
+                    f"desde hace {elapsed} segundos. No lancé un proceso duplicado; "
+                    f"te avisaré automáticamente al terminar y dejaré el informe en {REPORT_FILENAME}."
+                ),
+            }
+
         effective_prompt = prompt_text
-        if not effective_prompt and prompt_file:
-            pf = Path(prompt_file).expanduser()
-            if not pf.is_absolute():
-                pf = (project_dir / pf).resolve()
-            if not pf.exists() or not pf.is_file():
-                return {"error": f"El archivo de prompt no existe: {pf}"}
-            effective_prompt = pf.read_text(encoding="utf-8", errors="replace").strip()
+        resolved_pf: Path | None = None
+        resolved_rel_path = ""
+        prompt_file_corrected = False
+
+        if prompt_file:
+            resolved_pf, suggestions = _resolve_prompt_file(project_dir, prompt_file)
+            if resolved_pf is None:
+                if suggestions:
+                    sug_list = ", ".join(suggestions)
+                    return {
+                        "error": (
+                            f"Encontré varios archivos parecidos a '{prompt_file}' en {label_project}: {sug_list}. "
+                            "Indícame cuál de ellos quieres usar."
+                        ),
+                        "project": label_project,
+                        "suggestions": suggestions,
+                    }
+                return {
+                    "error": f"El archivo de prompt no existe en la ruta buscada: {prompt_file}"
+                }
+            file_prompt = resolved_pf.read_text(encoding="utf-8", errors="replace").strip()
+            if not file_prompt:
+                return {"error": f"El archivo de prompt está vacío: {resolved_pf}"}
+            resolved_rel_path = _format_candidate_rel(project_dir, resolved_pf)
+            requested_norm = prompt_file.replace("\\", "/").strip().lower()
+            prompt_file_corrected = requested_norm != resolved_rel_path.lower() and (
+                Path(prompt_file).name.lower() != resolved_pf.name.lower()
+            )
+            effective_prompt = (
+                f"{effective_prompt}\n\n{file_prompt}".strip()
+                if effective_prompt
+                else file_prompt
+            )
 
         if not effective_prompt:
             return {
                 "error": "Debes proporcionar prompt_text o un prompt_file válido con contenido."
             }
 
+        if not confirmed:
+            if resolved_pf is not None:
+                correction_note = (
+                    f" (corregido desde '{prompt_file}')" if prompt_file_corrected else ""
+                )
+                action_summary = (
+                    f"Ejecutar el agente CLI en {label_project} usando el archivo "
+                    f"{resolved_rel_path}{correction_note}."
+                )
+            else:
+                preview = effective_prompt[:120].replace("\n", " ").strip()
+                action_summary = (
+                    f"Ejecutar el agente CLI en {label_project} con el prompt: \"{preview}\"."
+                )
+
+            payload: dict[str, Any] = {
+                "status": "confirmation_required",
+                "confirmed": False,
+                "project": label_project,
+                "project_path": str(project_dir),
+                "background": background,
+                "continue_session": continue_session,
+                "summary": action_summary,
+                "message": (
+                    f"{action_summary} Confirma si está todo claro o si quieres corregir algo antes de lanzarlo."
+                ),
+            }
+            if resolved_pf is not None:
+                payload["prompt_file_requested"] = prompt_file
+                payload["prompt_file_resolved"] = resolved_rel_path
+                payload["prompt_file_path"] = str(resolved_pf)
+                payload["prompt_file_corrected"] = prompt_file_corrected
+            return payload
+
         agent_exe = resolve_cli_agent_executable()
         continue_flag = (settings.CLI_AGENT_CONTINUE_FLAG or "-c").strip()
-        timeout_s = int(settings.CLI_AGENT_TIMEOUT_SECONDS or 120)
+        timeout_s = int(settings.CLI_AGENT_TIMEOUT_SECONDS or 780)
         raw_extra = (settings.CLI_AGENT_EXTRA_ARGS or "").strip()
         extra_args = shlex.split(raw_extra) if raw_extra else []
 
@@ -501,47 +773,164 @@ class DevRunCliAgentSkill(BaseSkillPort):
         ):
             cmd_args.extend(["--print-timeout", f"{timeout_s}s"])
 
-        cmd_args.extend(["-p", effective_prompt])
-
-        try:
-            exit_code, full_output = await asyncio.wait_for(
-                asyncio.to_thread(
-                    _run_subprocess_sync,
-                    cmd_args,
-                    cwd=str(project_dir),
-                    timeout=timeout_s,
-                    shell=False,
-                ),
-                timeout=timeout_s + 10,
-            )
-        except FileNotFoundError:
-            return {
-                "error": f"No se encontró el agente CLI '{agent_exe}' en el PATH del sistema."
-            }
-        except (subprocess.TimeoutExpired, TimeoutError, asyncio.TimeoutError):
-            return {
-                "error": f"El agente CLI superó el límite de {timeout_s} segundos y fue detenido.",
-                "project": label_project,
-            }
-        except Exception as exc:
-            logger.exception("Error ejecutando agente CLI '%s'", agent_exe)
-            return {"error": f"Error al ejecutar el agente CLI: {exc}"}
-
+        agent_prompt = build_agent_prompt(effective_prompt)
+        cmd_args.extend(["-p", agent_prompt])
         cmd_summary = f"{Path(agent_exe).name} {'-c ' if continue_session else ''}-p <prompt>"
-        _store_last_output(
-            project=label_project,
-            command=cmd_summary,
+
+        async def _execute_agent_process() -> tuple[str, int | None, str]:
+            try:
+                exit_code, full_output = await asyncio.wait_for(
+                    asyncio.to_thread(
+                        _run_subprocess_sync,
+                        cmd_args,
+                        cwd=str(project_dir),
+                        timeout=timeout_s,
+                        shell=False,
+                    ),
+                    timeout=timeout_s + 10,
+                )
+            except FileNotFoundError:
+                return (
+                    "failed",
+                    -1,
+                    f"No se encontró el agente CLI '{agent_exe}' en el PATH del sistema.",
+                )
+            except (subprocess.TimeoutExpired, TimeoutError, asyncio.TimeoutError):
+                return (
+                    "timeout",
+                    -1,
+                    f"El agente CLI superó el límite de {timeout_s} segundos y fue detenido.",
+                )
+            except Exception as exc:
+                logger.exception("Error ejecutando agente CLI '%s'", agent_exe)
+                return ("failed", -1, f"Error al ejecutar el agente CLI: {exc}")
+
+            _store_last_output(
+                project=label_project,
+                command=cmd_summary,
+                exit_code=exit_code,
+                full_output=full_output,
+            )
+            return ("completed" if exit_code == 0 else "failed", exit_code, full_output)
+
+        if background:
+            job = default_cli_job_manager.start_background_job(
+                project_name=label_project,
+                project_path=str(project_dir),
+                prompt=effective_prompt,
+                runner=_execute_agent_process,
+            )
+            return {
+                "status": "running",
+                "background": True,
+                "job_id": job.job_id,
+                "project": label_project,
+                "agent": Path(agent_exe).name,
+                "report_path": job.report_path,
+                "message": (
+                    f"Agente lanzado en segundo plano ({job.job_id}) en {label_project}. "
+                    f"Te avisaré cuando termine y guardaré el informe en {REPORT_FILENAME}."
+                ),
+            }
+
+        initial_report_mtime = get_report_mtime(str(project_dir))
+        started = time.monotonic()
+        status, exit_code, full_output = await _execute_agent_process()
+        duration = time.monotonic() - started
+
+        job = await default_cli_job_manager.record_sync_completion(
+            project_name=label_project,
+            project_path=str(project_dir),
+            prompt=effective_prompt,
+            status=status,
             exit_code=exit_code,
-            full_output=full_output,
+            duration_seconds=duration,
+            raw_output=full_output,
+            initial_report_mtime=initial_report_mtime,
         )
+
+        if status == "timeout":
+            return {
+                "error": full_output,
+                "project": label_project,
+                "job_id": job.job_id,
+                "report_path": job.report_path,
+            }
+        if status == "failed" and exit_code == -1:
+            return {
+                "error": full_output,
+                "project": label_project,
+                "job_id": job.job_id,
+                "report_path": job.report_path,
+            }
+
         return {
             "status": "ok" if exit_code == 0 else "error",
+            "background": False,
+            "job_id": job.job_id,
             "project": label_project,
             "cwd": str(project_dir),
             "agent": Path(agent_exe).name,
             "continue_session": continue_session,
             "exit_code": exit_code,
+            "report_path": job.report_path,
+            "mini_summary": job.mini_summary,
             "output": compact_output(full_output),
+        }
+
+
+class DevCliJobStatusSkill(BaseSkillPort):
+    name = "dev_cli_job_status"
+    description = (
+        "Consulta el estado de un trabajo del agente CLI en segundo plano (por job_id, proyecto o el más reciente), "
+        "devolviendo tiempo transcurrido o el resumen y ruta de GENESIS_ULTIMO_INFORME.md si ya terminó."
+    )
+    parameters_schema = {
+        "type": "object",
+        "properties": {
+            "project_name": {
+                "type": "string",
+                "description": "Nombre del proyecto (opcional).",
+            },
+            "job_id": {
+                "type": "string",
+                "description": "ID del job (ej. 'job-01', opcional).",
+            },
+        },
+        "required": [],
+    }
+
+    async def execute(self, context: SkillContext, **kwargs: Any) -> dict[str, Any]:
+        project_name = str(kwargs.get("project_name", "") or "").strip()
+        job_id = str(kwargs.get("job_id", "") or "").strip()
+
+        job = default_cli_job_manager.get_job(
+            job_id=job_id,
+            project_name=project_name,
+        )
+        if job is None:
+            return {
+                "error": "No encontré ningún trabajo del agente CLI registrado todavía."
+            }
+
+        if job.status == "running":
+            elapsed = round(time.monotonic() - job.started_monotonic, 1)
+            return {
+                "status": "running",
+                "job_id": job.job_id,
+                "project": job.project_name,
+                "elapsed_seconds": elapsed,
+                "report_path": job.report_path,
+            }
+
+        return {
+            "status": job.status,
+            "job_id": job.job_id,
+            "project": job.project_name,
+            "duration_seconds": job.duration_seconds,
+            "exit_code": job.exit_code,
+            "mini_summary": job.mini_summary,
+            "report_path": job.report_path,
         }
 
 

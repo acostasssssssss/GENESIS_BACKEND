@@ -3,7 +3,14 @@ from app.infrastructure.tools.browser_media_tools import (
     BrowserPlayYoutubeSkill,
     detect_installed_browsers,
 )
+from app.infrastructure.tools.cli_job_manager import (
+    CliJobManager,
+    CliJobRecord,
+    REPORT_FILENAME,
+    default_cli_job_manager,
+)
 from app.infrastructure.tools.dev_console_tools import (
+    DevCliJobStatusSkill,
     DevGetLastOutputSkill,
     DevListProjectsSkill,
     DevRegisterProjectSkill,

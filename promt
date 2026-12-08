@@ -1,15 +1,47 @@
-Aprobado, aplica la corrección siguiendo estas precisiones para mantener compatibilidad Open Source y Clean Architecture:
+# ROL Y CONTEXTO
+Actúa como un Arquitecto Backend Senior especialista en Python 3.12, FastAPI y Clean Architecture en:
+`C:\Users\carlos\Desktop\404-API-PY\GENESIS\GENESIS_BACKEND`
 
-1. **En `app/infrastructure/tools/dev_console_tools.py` (`_run_subprocess_sync`):**
-   - Cambia `subprocess.run` por `subprocess.Popen` con `stdin=subprocess.DEVNULL`, `stdout=subprocess.PIPE`, `stderr=subprocess.PIPE`.
-   - Al vencer el timeout en Windows, ejecuta `taskkill /PID <pid> /T /F` (con `stdout=DEVNULL, stderr=DEVNULL`) para cerrar el árbol completo de procesos hijos, luego cierra los pipes y lanza `subprocess.TimeoutExpired` limpiamente.
-   - Envuelve la llamada en `asyncio.wait_for(asyncio.to_thread(...), timeout=timeout + 10)` como red de seguridad para que el WebSocket del HUD reciba un error limpio si el hilo se retrasa.
+Ejecutaremos el **Lote 12.2H: Timeout de 13 Minutos, Resolución Inteligente de Archivos por Voz (`prom.md`) y Confirmación Obligatoria Previa en `dev_run_cli_agent`**.
 
-2. **Flags no-interactivos configurables (`settings.py`, `.env`, `.env.example` y `dev_console_tools.py`):**
-   - Agrega `CLI_AGENT_EXTRA_ARGS: str = "--output-format text --mode auto"` en `settings.py` y `.env.example` (para que otro usuario pueda ajustarlo si usa otro CLI).
-   - Cuando el comando sea `agy`, añade automáticamente `--print-timeout <CLI_AGENT_TIMEOUT_SECONDS>s` si no viene ya en `CLI_AGENT_EXTRA_ARGS`.
-   - Ajusta `CLI_AGENT_TIMEOUT_SECONDS` a `120` en `.env` (2 minutos suele alcanzar bien para análisis de proyectos sin dejar esperando demasiado).
+# REGLA ESTRICTA DE ALCANCE
+- **REGLA DE DEPENDENCIA ESTRICTA:** `app/domain/` y `app/application/` deben mantener **0 imports externos** (usa únicamente stdlib como `difflib`, `pathlib`).
+- **NO** agregues nuevas herramientas al `SkillRouter` ni instales paquetes pip nuevos.
+- **NO** toques `alembic/`, modelos ORM ni `wake_word_adapter.py`.
+- Inspecciona primero:
+  - `app/infrastructure/config/settings.py`, `.env` y `.env.example`
+  - `app/infrastructure/tools/dev_console_tools.py`
+  - `app/infrastructure/config/prompts.py`
+  - `tests/test_dev_console_skill.py`
 
-3. **Tests y verificación obligatoria:**
-   - Actualiza `tests/test_dev_console_skill.py` verificando `stdin=subprocess.DEVNULL`, los flags extra / `--print-timeout` y que ante timeout en Windows se invoque `taskkill /T /F` y se devuelva un mensaje claro.
-   - Ejecuta el chequeo AST (0 imports prohibidos en `app/domain/` y `app/application/`) y toda la suite de tests en el `venv`.
+# TAREAS A IMPLEMENTAR
+
+1. **Aumentar límite máximo de espera a 13 minutos (`settings.py`, `.env`, `.env.example`):**
+   - Cambia `CLI_AGENT_TIMEOUT_SECONDS` a `780` (13 minutos) en `.env`, `.env.example` y el valor por defecto en `settings.py`.
+   - Verifica que `--print-timeout 780s` se siga propagando automáticamente a `agy`.
+
+2. **Resolución inteligente de `prompt_file` para errores de transcripción por voz (`dev_console_tools.py`):**
+   - Crea una función auxiliar `_resolve_prompt_file(project_path: Path, prompt_file: str) -> tuple[Path | None, list[str]]`:
+     - Primero busca la ruta exacta (absoluta o relativa a `project_path`).
+     - Si no existe, busca en `project_path` (y subcarpetas directas de 1 nivel si aplica) archivos `.md` y `.txt` comparando por similitud de nombre (ej. `difflib.get_close_matches` normalizando minúsculas y sin extensión, más alias comunes como `"prom"`, `"promt"`, `"prompt"`, `"pront"` → `prom.md` / `prompt.md`).
+     - Si encuentra una única coincidencia clara (ej. `prom.md`), la devuelve como ruta resuelta; si hay varias candidatas ambiguas, devuelve `None` y la lista de sugerencias para preguntarle al usuario.
+
+3. **Confirmación obligatoria antes de lanzar `agy` (`dev_console_tools.py` y `prompts.py`):**
+   - Agrega el parámetro `confirmed: bool = False` a `dev_run_cli_agent`.
+   - Cuando `confirmed=False`:
+     - **NO** lances `agy.exe` ni crees ningún job en `CliJobManager`.
+     - Valida el proyecto, verifica si ya hay un job `running` en esa ruta (si lo hay, avisa de inmediato), resuelve `prompt_file` con `_resolve_prompt_file` (o valida `prompt_text`) y devuelve una respuesta compacta con `status="confirmation_required"`, el proyecto resuelto, el archivo exacto encontrado (indicando si se corrigió un nombre transcrito, ej. `promt` → `prom.md`) y un resumen breve de la acción.
+   - Cuando `confirmed=True`:
+     - Ejecuta el flujo normal en segundo plano con el archivo/proyecto ya validado.
+   - Actualiza la sección de `dev_console` en `prompts.py` con una regla breve:
+     - Antes de ejecutar `dev_run_cli_agent`, llama primero con `confirmed=False` para validar proyecto y archivo; luego pregúntale brevemente al usuario en lenguaje natural si está todo claro o quiere corregir algo (mencionando el proyecto y archivo exacto). Solo cuando el usuario confirme, vuelve a llamar a `dev_run_cli_agent` con `confirmed=True`.
+
+4. **Tests Unitarios (`tests/test_dev_console_skill.py`):**
+   - Verifica que con `confirmed=False` **no** se invoca `Popen` y se devuelve `confirmation_required` con el proyecto y archivo resuelto.
+   - Verifica que una transcripción aproximada como `"promt"` o `"prompt"` resuelve automáticamente `"prom.md"` dentro del proyecto.
+   - Verifica que con `confirmed=True` sí se lanza el job en segundo plano normalmente.
+
+# VERIFICACIÓN OBLIGATORIA
+1. Ejecuta el chequeo AST confirmando **0 imports prohibidos** en `app/domain/` y `app/application/`.
+2. Ejecuta toda la suite de tests en el `venv` y confirma que todos pasan.
+3. Entrégame un reporte breve con los cambios realizados y el total de tests pasando.

@@ -113,6 +113,10 @@ Lote 12.1 — Skill Router + os_files + browser_media: Dejamos montada la arquit
 
 Lote 12.2 — dev_console (Registro de proyectos + CMD + Gemini CLI): El núcleo más potente para tu flujo diario de desarrollo.
 
+Lote 12.2C — Backend (GENESIS_BACKEND): Ejecución en segundo plano (CliJobManager), sobrescritura automática de GENESIS_ULTIMO_INFORME.md en la raíz del proyecto (con fecha y hora dentro), una sola tool nueva (dev_cli_job_status) para no inflar el contexto de Groq, y emisión del evento cli_job_completed por /ws/chat.
+
+Lote 12.2D — Frontend (GENESIS_FRONTEND): Conectar el HUD al evento cli_job_completed para que, apenas termine agy, GÉNESIS te hable el mini resumen automáticamente sin que tengas que preguntarle si ya terminó.
+
 Lote 12.3 — screen_vision: Captura y comprensión de pantalla bajo demanda.
 
 ------------------------------------------------------------------------------------------

@@ -27,6 +27,7 @@ from app.infrastructure.skills.web_search_skill import WebSearchSkill
 from app.infrastructure.tools import (
     BrowserOpenUrlSkill,
     BrowserPlayYoutubeSkill,
+    DevCliJobStatusSkill,
     DevGetLastOutputSkill,
     DevListProjectsSkill,
     DevRegisterProjectSkill,
@@ -109,6 +110,7 @@ def build_default_registry(genesis_mode: str | None = None) -> SkillRegistry:
         registry.register(DevListProjectsSkill())
         registry.register(DevRunCommandSkill())
         registry.register(DevRunCliAgentSkill())
+        registry.register(DevCliJobStatusSkill())
         registry.register(DevGetLastOutputSkill())
         logger.info(
             "Skills de control local del PC activadas (GENESIS_MODE=local): "

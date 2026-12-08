@@ -15,12 +15,55 @@ from app.infrastructure.persistence.sqlalchemy.repositories import (
     SQLAlchemyMemoryRepository,
 )
 from app.infrastructure.skills import default_skill_registry
+from app.infrastructure.tools.cli_job_manager import default_cli_job_manager
 from app.presentation.api.dependencies import get_llm_provider
 from app.presentation.api.schemas.ws_events import WsClientMessage, WsServerEvent
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["WebSocket"])
+
+_active_chat_sockets: set[WebSocket] = set()
+
+
+async def _broadcast_cli_job_completed(payload: dict) -> None:
+    if not _active_chat_sockets:
+        return
+    dead_sockets: list[WebSocket] = []
+    for socket in list(_active_chat_sockets):
+        try:
+            await socket.send_json(payload)
+        except Exception as exc:
+            logger.warning("No se pudo enviar notificación cli_job_completed al WS: %s", exc)
+            dead_sockets.append(socket)
+    for dead in dead_sockets:
+        _active_chat_sockets.discard(dead)
+
+
+async def _summarize_cli_job_output(
+    project_name: str,
+    prompt: str,
+    status: str,
+    raw_output: str,
+) -> str:
+    provider = get_llm_provider()
+    excerpt = raw_output[:2500]
+    summary_prompt = (
+        "Resume en máximo 3 frases habladas y naturales (sin Markdown ni emojis) "
+        "ÚNICAMENTE lo que aparece explícitamente en esta salida. "
+        "Prohibido inventar archivos, hallazgos o detalles que no figuren en el texto.\n"
+        f"Proyecto: {project_name}\n"
+        f"Salida:\n{excerpt}"
+    )
+    reply = await provider.generate_reply(
+        messages=[{"role": "user", "content": summary_prompt}],
+        tools=None,
+    )
+    return reply.text.strip()
+
+
+default_cli_job_manager.add_completion_listener(_broadcast_cli_job_completed)
+default_cli_job_manager.set_summarizer(_summarize_cli_job_output)
 
 
 def _build_ws_use_case(db) -> ProcessChatUseCase:
@@ -40,6 +83,7 @@ async def _send_event(websocket: WebSocket, event: WsServerEvent) -> None:
 @router.websocket("/ws/chat")
 async def websocket_chat(websocket: WebSocket) -> None:
     await websocket.accept()
+    _active_chat_sockets.add(websocket)
     await _send_event(
         websocket,
         WsServerEvent(
@@ -180,3 +224,5 @@ async def websocket_chat(websocket: WebSocket) -> None:
                 )
     except WebSocketDisconnect:
         logger.info("Cliente WebSocket desconectado de /ws/chat.")
+    finally:
+        _active_chat_sockets.discard(websocket)

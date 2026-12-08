@@ -41,6 +41,7 @@ _DEV_CONSOLE_TOOLS: frozenset[str] = frozenset(
         "dev_list_projects",
         "dev_run_command",
         "dev_run_cli_agent",
+        "dev_cli_job_status",
         "dev_get_last_output",
     }
 )
@@ -156,6 +157,11 @@ _DEV_CONSOLE_KEYWORDS: tuple[str, ...] = (
     "resumen",
     "salida",
     "error",
+    "como va",
+    "termino",
+    "informe",
+    "reporte",
+    "estado del agente",
 )
 
 
