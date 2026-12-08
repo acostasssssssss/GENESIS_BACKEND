@@ -27,6 +27,9 @@ from app.infrastructure.tools.os_files_tools import (
     OsOpenInExplorerSkill,
     OsRenameOrMoveSkill,
 )
+from app.infrastructure.tools.screen_vision_tools import (
+    ScreenCaptureAndAnalyzeSkill,
+)
 
 __all__ = [
     "OsCreateFolderSkill",
@@ -45,4 +48,5 @@ __all__ = [
     "strip_ansi",
     "compact_output",
     "is_destructive_command",
+    "ScreenCaptureAndAnalyzeSkill",
 ]

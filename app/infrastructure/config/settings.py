@@ -42,6 +42,13 @@ class Settings(BaseSettings):
     CLI_AGENT_EXTRA_ARGS: str = "--output-format text --dangerously-skip-permissions"
     CLI_AGENT_TIMEOUT_SECONDS: int = 780
     CONSOLE_COMMAND_TIMEOUT_SECONDS: int = 60
+    VISION_BASE_URL: str = "https://api.groq.com/openai/v1"
+    VISION_API_KEY: str = ""
+    VISION_MODEL: str = "qwen/qwen3.8-27b"
+    VISION_MAX_WIDTH: int = 1280
+    VISION_JPEG_QUALITY: int = 80
+    VISION_MAX_TOKENS: int = 450
+    VISION_TIMEOUT_SECONDS: int = 25
 
     model_config = SettingsConfigDict(
         env_file=".env",

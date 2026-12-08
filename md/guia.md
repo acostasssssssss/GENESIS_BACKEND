@@ -119,6 +119,8 @@ Lote 12.2D — Frontend (GENESIS_FRONTEND): Conectar el HUD al evento cli_job_co
 
 Lote 12.3 — screen_vision: Captura y comprensión de pantalla bajo demanda.
 
+
+
 ------------------------------------------------------------------------------------------
 
 Esta segunda dirección se acerca mucho más a lo que describes: GÉNESIS como una presencia holográfica, no como un software tradicional.

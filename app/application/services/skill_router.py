@@ -46,6 +46,8 @@ _DEV_CONSOLE_TOOLS: frozenset[str] = frozenset(
     }
 )
 
+_SCREEN_VISION_TOOLS: frozenset[str] = frozenset({"screen_capture_and_analyze"})
+
 _GMAIL_KEYWORDS: tuple[str, ...] = (
     "correo",
     "correos",
@@ -164,6 +166,21 @@ _DEV_CONSOLE_KEYWORDS: tuple[str, ...] = (
     "estado del agente",
 )
 
+_SCREEN_VISION_KEYWORDS: tuple[str, ...] = (
+    "pantalla",
+    "mira mi pantalla",
+    "que ves",
+    "mira esto",
+    "captura",
+    "screenshot",
+    "error en pantalla",
+    "lee la terminal",
+    "lee esto",
+    "ventana",
+    "monitor",
+    "que dice ahi",
+)
+
 
 def _normalize(text: str) -> str:
     decomposed = unicodedata.normalize("NFD", text.lower())
@@ -203,6 +220,8 @@ def classify_tool_group(tool_name: str) -> str:
         return "web_search"
     if name in _DEV_CONSOLE_TOOLS:
         return "dev_console"
+    if name in _SCREEN_VISION_TOOLS:
+        return "screen_vision"
     if name in _CORE_TOOLS:
         return "core"
     return "other"
@@ -247,9 +266,12 @@ def select_tools_with_groups(
     if _matches_any(combined_norm, _DEV_CONSOLE_KEYWORDS):
         active_groups.add("dev_console")
 
+    if _matches_any(combined_norm, _SCREEN_VISION_KEYWORDS):
+        active_groups.add("screen_vision")
+
     specific_activated = bool(
         active_groups.intersection(
-            {"gmail", "os_files", "browser_media", "dev_console"}
+            {"gmail", "os_files", "browser_media", "dev_console", "screen_vision"}
         )
     )
     if _matches_any(combined_norm, _WEB_SEARCH_KEYWORDS) or not specific_activated:
