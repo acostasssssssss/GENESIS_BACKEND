@@ -137,14 +137,26 @@ class MCPBridge:
                     # Transferir el cierre del servidor al stack principal del puente
                     self._exit_stack.push_async_callback(server_stack.aclose)
                     elapsed = time.monotonic() - started_at
-                    logger.info(
-                        "Servidor MCP '%s' conectado en %.2fs (%d herramientas cargadas, %d bloqueadas por política): %s",
-                        server_cfg.name,
-                        elapsed,
-                        len(registered_for_server),
-                        blocked_count,
-                        ", ".join(registered_for_server) if registered_for_server else "ninguna",
-                    )
+                    if server_cfg.name.lower() == "github":
+                        logger.info(
+                            "Servidor MCP 'github' conectado en %.2fs | perfil=%s | read_only=%s | "
+                            "%d/%d herramientas registradas: %s",
+                            elapsed,
+                            settings.github_mcp_profile,
+                            settings.GITHUB_MCP_READ_ONLY,
+                            len(registered_for_server),
+                            len(tools_list),
+                            ", ".join(registered_for_server) if registered_for_server else "ninguna",
+                        )
+                    else:
+                        logger.info(
+                            "Servidor MCP '%s' conectado en %.2fs (%d herramientas cargadas, %d bloqueadas por política): %s",
+                            server_cfg.name,
+                            elapsed,
+                            len(registered_for_server),
+                            blocked_count,
+                            ", ".join(registered_for_server) if registered_for_server else "ninguna",
+                        )
                     break
                 except (TimeoutError, asyncio.TimeoutError) as exc:
                     elapsed = time.monotonic() - started_at

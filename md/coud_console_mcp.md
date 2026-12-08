@@ -54,3 +54,30 @@ para la auenticacion
 $env:GMAIL_OAUTH_PATH="C:\Users\carlos\Desktop\404-API-PY\GENESIS\GENESIS_BACKEND\secrets\gcp-oauth.keys.json"
 $env:GMAIL_CREDENTIALS_PATH="C:\Users\carlos\Desktop\404-API-PY\GENESIS\GENESIS_BACKEND\secrets\gmail-credentials.json"
 npx -y @gongrzhe/server-gmail-autoauth-mcp auth
+
+------------------------------------------------------------------------------------------------------
+MCP DE GITHUB PASOS 
+
+Crea tu Fine-Grained Personal Access Token en GitHub:
+
+Ve a GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token.
+
+En Repository access, elige All repositories o solo los repositorios que quieras conectar.
+
+En Permissions (Repository permissions), para este Lote 13.1 (Solo Lectura) marca únicamente Read-only en:
+
+Contents
+
+Pull requests
+
+Actions
+
+Issues
+
+Metadata (se marca sola)
+
+Copia el token (github_pat_...) y guárdalo para ponerlo en tu .env.
+
+Descarga el binario de Windows de github-mcp-server:
+
+En [github.com/github/github-mcp-server/releases](https://github.com/github/github-mcp-server/releases), baja el .zip de Windows (Windows_x86_64.zip), extrae github-mcp-server.exe en una carpeta fija (por ejemplo C:\tools\github-mcp-server\github-mcp-server.exe o agrégalo a tu PATH).

@@ -1,0 +1,71 @@
+# ROL Y CONTEXTO
+Actúa como un Arquitecto Backend Senior especialista en Python 3.12, FastAPI y Clean Architecture en:
+`C:\Users\carlos\Desktop\404-API-PY\GENESIS\GENESIS_BACKEND`
+
+Ejecutaremos la **Fase 13 — Lote 13.1: Integración Híbrida del MCP Oficial de GitHub (Solo Lectura + Perfiles `strict` / `full`)**.
+
+# REGLA ESTRICTA DE ALCANCE
+- **REGLA DE DEPENDENCIA ESTRICTA:** `app/domain/` y `app/application/` deben mantener **0 imports externos** (solo stdlib y módulos internos).
+- **NO** instales paquetes pip nuevos salvo que falte algo indispensable para MCP (reutiliza el mismo cliente MCP que ya usa `mcp_gmail`).
+- **NO** toques `alembic/`, modelos ORM, `wake_word_adapter.py`, `cli_job_manager.py`, `dev_console_tools.py` ni `screen_vision_tools.py`.
+- **DEGRADACIÓN LIMPIA (OPEN SOURCE):** Si `GITHUB_PERSONAL_ACCESS_TOKEN` está vacío o el binario `github-mcp-server` no está instalado todavía, GÉNESIS debe arrancar normalmente sin crashear, registrando solo un `WARNING` claro en consola.
+- Inspecciona primero:
+  - `mcp_servers.json` (y su cargador/cliente MCP en `app/infrastructure/`)
+  - `app/infrastructure/config/settings.py`, `.env` y `.env.example`
+  - `app/infrastructure/skills/registry.py`
+  - `app/application/services/skill_router.py`
+  - `app/infrastructure/config/prompts.py`
+  - Tests existentes de MCP y `SkillRouter`
+
+# TAREAS A IMPLEMENTAR
+
+1. **Configuración Open Source e Híbrida (`settings.py`, `.env`, `.env.example`):**
+   - Agrega las siguientes variables:
+     - `GITHUB_MCP_ENABLED`: por defecto `false` en `.env.example` (y `true` en `.env` solo si `GITHUB_PERSONAL_ACCESS_TOKEN` está configurado, o controla su activación de forma limpia).
+     - `GITHUB_PERSONAL_ACCESS_TOKEN`: string vacío por defecto (nunca hardcodear tokens).
+     - `GITHUB_MCP_COMMAND`: por defecto `"github-mcp-server"` (permite poner la ruta absoluta al `.exe` en Windows sin requerir Docker).
+     - `GITHUB_MCP_PROFILE`: `"strict"` por defecto (valores válidos: `"strict"` | `"full"`).
+     - `GITHUB_MCP_READ_ONLY`: `true` por defecto en este Lote 13.1 (pasa el flag `--read-only` al binario oficial).
+     - `GITHUB_MCP_TOOLSETS`: por defecto `"repos,pull_requests,actions,issues"` (se pasa con `--toolsets` al binario para evitar cargar toolsets innecesarios).
+     - `GITHUB_DEFAULT_OWNER`: opcional (usuario de GitHub por defecto para no tener que deletrearlo por voz).
+     - `GITHUB_MAIN_BRANCH`: por defecto `"master"`.
+     - `GITHUB_STAGING_BRANCH`: por defecto `"deployment"`.
+
+2. **Conexión del servidor MCP de GitHub y Filtro Híbrido (`strict` vs `full`):**
+   - Integra el servidor `github` en la infraestructura MCP existente usando `stdio` con:
+     - Comando: `GITHUB_MCP_COMMAND`
+     - Args: `["stdio", "--toolsets", GITHUB_MCP_TOOLSETS]` + `["--read-only"]` cuando `GITHUB_MCP_READ_ONLY=true`.
+     - Env: `{"GITHUB_PERSONAL_ACCESS_TOKEN": GITHUB_PERSONAL_ACCESS_TOKEN}`.
+   - **Filtro Híbrido de herramientas para proteger los 8,000 TPM de Groq:**
+     - En `GITHUB_MCP_PROFILE="strict"`: filtra las herramientas expuestas por el servidor `github` manteniendo únicamente una **whitelist de solo lectura** (~7–8 herramientas clave, tolerando prefijos tipo `github_` si tu cliente MCP prefija nombres):
+       - Usuario/repos: `get_me`, `search_repositories` (o `list_repositories` si existe)
+       - Ramas y commits: `list_branches`, `list_commits`
+       - Pull Requests: `list_pull_requests`, `get_pull_request`
+       - CI/CD Actions: `list_workflow_runs` (o `get_workflow_run` si aplica)
+       - Issues: `list_issues`
+     - En `GITHUB_MCP_PROFILE="full"`: expone todas las herramientas que devuelva el servidor MCP de GitHub (respetando `--read-only` si está activo), sin aplicar el recorte de whitelist.
+   - Registra un log `INFO` al iniciar mostrando el perfil activo (`strict` o `full`) y cuántas herramientas de GitHub quedaron registradas vs cuántas ofreció el servidor.
+
+3. **Enrutamiento en `SkillRouter` y reglas en `prompts.py`:**
+   - En `app/application/services/skill_router.py`:
+     - Crea el grupo `mcp_github` que agrupe dinámicamente las herramientas registradas del servidor `github`.
+     - Actívalo únicamente cuando el mensaje (o historial inmediato) contenga keywords claras de GitHub: `"github"`, `"repositorio"`, `"repos"`, `"repo"`, `"pull request"`, `"pr"`, `"prs"`, `"rama"`, `"ramas"`, `"branch"`, `"master"`, `"deployment"`, `"workflow"`, `"actions"`, `"github actions"`, `"commit"`, `"commits"`, `"issue"`, `"issues"`, `"merge"`.
+     - Verifica que charlas generales (`"qué hora es"`, `"abre youtube"`, `"revisa mis correos"`) **NO** inyecten herramientas de GitHub.
+   - En `app/infrastructure/config/prompts.py`:
+     - Añade una nota breve (3 líneas) indicando:
+       - Si está configurado `GITHUB_DEFAULT_OWNER`, úsalo por defecto cuando el usuario mencione un repositorio sin especificar dueño.
+       - Recuerda el flujo de ramas configurado (`GITHUB_MAIN_BRANCH` como principal y `GITHUB_STAGING_BRANCH` para pruebas/despliegue).
+       - Al reportar commits, PRs o estado de GitHub Actions, resume de forma directa y hablada (sin tablas Markdown ni hashes largos de 40 caracteres; solo lo esencial).
+
+4. **Tests Unitarios (`tests/test_github_mcp_skill.py`):**
+   - Todos los tests deben ejecutarse sin red, sin token real y sin requerir `github-mcp-server.exe` instalado (usando mocks):
+     - Verifica que en `GITHUB_MCP_PROFILE="strict"` sobre una lista simulada de 30+ herramientas de GitHub, solo pasan las de la whitelist (<= 8 herramientas).
+     - Verifica que en `GITHUB_MCP_PROFILE="full"`, pasan todas las herramientas devueltas por el servidor MCP.
+     - Verifica que si `GITHUB_PERSONAL_ACCESS_TOKEN` está vacío o el binario no existe, el arranque degrada limpiamente sin lanzar excepciones no controladas.
+     - Verifica en `SkillRouter` que `"revisa si pasaron los workflows de GitHub Actions en deployment"` activa `mcp_github`, mientras que `"qué hora es"` o `"busca en google el clima"` **NO** lo activan.
+     - Verifica que `GITHUB_MCP_READ_ONLY=true` incluye `--read-only` en los argumentos lanzados.
+
+# VERIFICACIÓN OBLIGATORIA
+1. Ejecuta el chequeo AST confirmando **0 imports prohibidos** en `app/domain/` y `app/application/`.
+2. Ejecuta toda la suite de tests en el `venv` y confirma que todos pasan.
+3. Entrégame un reporte breve con los archivos creados/modificados, cómo quedó configurado el filtro `strict` vs `full` y el total de tests pasando.

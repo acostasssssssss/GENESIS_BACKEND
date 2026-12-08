@@ -181,6 +181,33 @@ _SCREEN_VISION_KEYWORDS: tuple[str, ...] = (
     "que dice ahi",
 )
 
+_GITHUB_KEYWORDS: tuple[str, ...] = (
+    "github",
+    "repositorio",
+    "repositorios",
+    "repos ",
+    "repo ",
+    "pull request",
+    "pull requests",
+    "pr ",
+    "prs ",
+    "rama",
+    "ramas",
+    "branch",
+    "branches",
+    "master",
+    "deployment",
+    "workflow",
+    "workflows",
+    "actions",
+    "github actions",
+    "commit",
+    "commits",
+    "issue",
+    "issues",
+    "merge",
+)
+
 
 def _normalize(text: str) -> str:
     decomposed = unicodedata.normalize("NFD", text.lower())
@@ -212,6 +239,8 @@ def classify_tool_group(tool_name: str) -> str:
     name = (tool_name or "").strip()
     if name.startswith("mcp_gmail_"):
         return "gmail"
+    if name.startswith("mcp_github_"):
+        return "mcp_github"
     if name in _OS_FILES_TOOLS:
         return "os_files"
     if name in _BROWSER_MEDIA_TOOLS:
@@ -269,9 +298,19 @@ def select_tools_with_groups(
     if _matches_any(combined_norm, _SCREEN_VISION_KEYWORDS):
         active_groups.add("screen_vision")
 
+    if _matches_any(combined_norm, _GITHUB_KEYWORDS):
+        active_groups.add("mcp_github")
+
     specific_activated = bool(
         active_groups.intersection(
-            {"gmail", "os_files", "browser_media", "dev_console", "screen_vision"}
+            {
+                "gmail",
+                "mcp_github",
+                "os_files",
+                "browser_media",
+                "dev_console",
+                "screen_vision",
+            }
         )
     )
     if _matches_any(combined_norm, _WEB_SEARCH_KEYWORDS) or not specific_activated:

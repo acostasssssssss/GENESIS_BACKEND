@@ -119,7 +119,11 @@ Lote 12.2D — Frontend (GENESIS_FRONTEND): Conectar el HUD al evento cli_job_co
 
 Lote 12.3 — screen_vision: Captura y comprensión de pantalla bajo demanda.
 
+Lote 13.1 — GitHub MCP en modo Solo Lectura: Configurar el token seguro en .env, conectar el servidor MCP con filtro estricto de herramientas en SkillRouter y probar consultas de repositorios, ramas, PRs y estado de workflows de GitHub Actions.
 
+Lote 13.2 — Acciones de escritura en GitHub MCP: Habilitar creación de ramas remotas, Issues y Pull Requests pasando siempre por confirmación previa.
+
+Lote 13.3 — Herramientas de Git Local blindadas: Añadir comandos controlados dentro de dev_console para consultar estado, crear/cambiar de rama en tu PC, hacer commit y git push con protección de ramas críticas y confirmación por voz.s
 
 ------------------------------------------------------------------------------------------
 

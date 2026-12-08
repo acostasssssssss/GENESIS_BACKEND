@@ -49,6 +49,15 @@ class Settings(BaseSettings):
     VISION_JPEG_QUALITY: int = 80
     VISION_MAX_TOKENS: int = 450
     VISION_TIMEOUT_SECONDS: int = 25
+    GITHUB_MCP_ENABLED: bool = False
+    GITHUB_PERSONAL_ACCESS_TOKEN: str = ""
+    GITHUB_MCP_COMMAND: str = "github-mcp-server"
+    GITHUB_MCP_PROFILE: str = "strict"
+    GITHUB_MCP_READ_ONLY: bool = True
+    GITHUB_MCP_TOOLSETS: str = "repos,pull_requests,actions,issues"
+    GITHUB_DEFAULT_OWNER: str = ""
+    GITHUB_MAIN_BRANCH: str = "master"
+    GITHUB_STAGING_BRANCH: str = "deployment"
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -60,6 +69,11 @@ class Settings(BaseSettings):
     def genesis_mode(self) -> str:
         mode = (self.GENESIS_MODE or "local").strip().lower()
         return mode if mode in {"local", "cloud"} else "local"
+
+    @property
+    def github_mcp_profile(self) -> str:
+        profile = (self.GITHUB_MCP_PROFILE or "strict").strip().lower()
+        return profile if profile in {"strict", "full"} else "strict"
 
     @property
     def cors_origins_list(self) -> list[str]:
