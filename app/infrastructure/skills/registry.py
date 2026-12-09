@@ -29,6 +29,8 @@ from app.infrastructure.tools import (
     BrowserPlayYoutubeSkill,
     DevCliJobStatusSkill,
     DevGetLastOutputSkill,
+    DevGitExecuteSkill,
+    DevGitInspectSkill,
     DevListProjectsSkill,
     DevRegisterProjectSkill,
     DevRunCliAgentSkill,
@@ -113,10 +115,12 @@ def build_default_registry(genesis_mode: str | None = None) -> SkillRegistry:
         registry.register(DevRunCliAgentSkill())
         registry.register(DevCliJobStatusSkill())
         registry.register(DevGetLastOutputSkill())
+        registry.register(DevGitInspectSkill())
+        registry.register(DevGitExecuteSkill())
         registry.register(ScreenCaptureAndAnalyzeSkill())
         logger.info(
             "Skills de control local del PC activadas (GENESIS_MODE=local): "
-            "os_files, browser_media, dev_console, screen_vision, open_application, open_url y sandbox_fs."
+            "os_files, browser_media, dev_console, git_local, screen_vision, open_application, open_url y sandbox_fs."
         )
     else:
         logger.info(

@@ -170,6 +170,46 @@ class TestDevConsoleSkills(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(listed["projects"][0]["name"], "Genesis Backend")
             self.assertEqual(listed["projects"][0]["path"], str(Path(tmp).resolve()))
 
+    async def test_register_project_rejects_path_collision_across_aliases_but_allows_self_update(
+        self,
+    ) -> None:
+        mem_repo = _InMemoryRepo()
+        ctx = SkillContext(session_id="s-collision", memory_repo=mem_repo)
+        reg_skill = DevRegisterProjectSkill()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            credi_dir = root / "creditrack-backend"
+            genesis_dir = root / "GENESIS" / "GENESIS_BACKEND"
+            credi_dir.mkdir(parents=True, exist_ok=True)
+            genesis_dir.mkdir(parents=True, exist_ok=True)
+
+            # 1. Registrar creditrack-backend en su carpeta
+            res1 = await reg_skill.execute(ctx, name="creditrack-backend", path=str(credi_dir))
+            self.assertEqual(res1["status"], "ok")
+
+            # 2. Intentar registrar GENESIS_BACKEND con la misma ruta de creditrack-backend -> rechazado
+            res_collision = await reg_skill.execute(
+                ctx, name="GENESIS_BACKEND", path=str(credi_dir)
+            )
+            self.assertIn("error", res_collision)
+            self.assertEqual(res_collision.get("conflicting_alias"), "creditrack-backend")
+
+            # 3. Registrar GENESIS_BACKEND en su carpeta real -> OK
+            res_ok = await reg_skill.execute(
+                ctx, name="GENESIS_BACKEND", path=str(genesis_dir)
+            )
+            self.assertEqual(res_ok["status"], "ok")
+
+            # 4. Actualizar/corregir el mismo alias GENESIS_BACKEND -> permitido
+            genesis_dir_v2 = root / "GENESIS" / "GENESIS_BACKEND_V2"
+            genesis_dir_v2.mkdir(parents=True, exist_ok=True)
+            res_update = await reg_skill.execute(
+                ctx, name="GENESIS_BACKEND", path=str(genesis_dir_v2), notes="Ruta corregida"
+            )
+            self.assertEqual(res_update["status"], "ok")
+            self.assertEqual(res_update["path"], str(genesis_dir_v2))
+
     async def test_run_command_cli_agent_and_get_last_output(self) -> None:
         mem_repo = _InMemoryRepo()
         ctx = SkillContext(session_id="s-run", memory_repo=mem_repo)

@@ -48,6 +48,13 @@ _DEV_CONSOLE_TOOLS: frozenset[str] = frozenset(
 
 _SCREEN_VISION_TOOLS: frozenset[str] = frozenset({"screen_capture_and_analyze"})
 
+_GIT_LOCAL_TOOLS: frozenset[str] = frozenset(
+    {
+        "dev_git_inspect",
+        "dev_git_execute",
+    }
+)
+
 _GMAIL_KEYWORDS: tuple[str, ...] = (
     "correo",
     "correos",
@@ -208,6 +215,52 @@ _GITHUB_KEYWORDS: tuple[str, ...] = (
     "merge",
 )
 
+_GIT_LOCAL_KEYWORDS: tuple[str, ...] = (
+    "git ",
+    "rama",
+    "ramas",
+    "branch",
+    "branches",
+    "commit",
+    "commits",
+    "push",
+    "git pull",
+    "haz pull",
+    "hacer pull",
+    "status",
+    "diff",
+    "checkout",
+    "cambios locales",
+    "subir cambios",
+    "sube los cambios",
+    "master",
+    "deployment",
+)
+
+_GIT_LOCAL_EXCLUSIVE_SIGNALS: tuple[str, ...] = (
+    "local",
+    "en mi pc",
+    "git status",
+    "git diff",
+    "git pull",
+    "checkout",
+    "push",
+)
+
+_GITHUB_CLOUD_EXCLUSIVE_SIGNALS: tuple[str, ...] = (
+    "github",
+    "pull request",
+    "pull requests",
+    "pr ",
+    "prs ",
+    "actions",
+    "workflow",
+    "workflows",
+    "issue",
+    "issues",
+    "repositorios privados",
+)
+
 
 def _normalize(text: str) -> str:
     decomposed = unicodedata.normalize("NFD", text.lower())
@@ -251,6 +304,8 @@ def classify_tool_group(tool_name: str) -> str:
         return "dev_console"
     if name in _SCREEN_VISION_TOOLS:
         return "screen_vision"
+    if name in _GIT_LOCAL_TOOLS:
+        return "git_local"
     if name in _CORE_TOOLS:
         return "core"
     return "other"
@@ -301,6 +356,22 @@ def select_tools_with_groups(
     if _matches_any(combined_norm, _GITHUB_KEYWORDS):
         active_groups.add("mcp_github")
 
+    if _matches_any(combined_norm, _GIT_LOCAL_KEYWORDS) or re.search(
+        r"\bpull\b(?!\s+request)", combined_norm
+    ):
+        active_groups.add("git_local")
+
+    # Desempate git_local vs mcp_github cuando la intención es inequívoca
+    if "git_local" in active_groups and "mcp_github" in active_groups:
+        has_local_signal = _matches_any(
+            combined_norm, _GIT_LOCAL_EXCLUSIVE_SIGNALS
+        ) or bool(re.search(r"\bpull\b(?!\s+request)", combined_norm))
+        has_cloud_signal = _matches_any(combined_norm, _GITHUB_CLOUD_EXCLUSIVE_SIGNALS)
+        if has_local_signal and not has_cloud_signal:
+            active_groups.discard("mcp_github")
+        elif has_cloud_signal and not has_local_signal:
+            active_groups.discard("git_local")
+
     specific_activated = bool(
         active_groups.intersection(
             {
@@ -309,6 +380,7 @@ def select_tools_with_groups(
                 "os_files",
                 "browser_media",
                 "dev_console",
+                "git_local",
                 "screen_vision",
             }
         )

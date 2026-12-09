@@ -20,6 +20,10 @@ from app.infrastructure.tools.dev_console_tools import (
     is_destructive_command,
     strip_ansi,
 )
+from app.infrastructure.tools.git_local_tools import (
+    DevGitExecuteSkill,
+    DevGitInspectSkill,
+)
 from app.infrastructure.tools.os_files_tools import (
     OsCreateFolderSkill,
     OsDeletePathSkill,
@@ -48,5 +52,7 @@ __all__ = [
     "strip_ansi",
     "compact_output",
     "is_destructive_command",
+    "DevGitInspectSkill",
+    "DevGitExecuteSkill",
     "ScreenCaptureAndAnalyzeSkill",
 ]
