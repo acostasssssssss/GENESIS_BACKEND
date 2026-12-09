@@ -51,9 +51,25 @@ Mueve ahí el archivo descargado y renómbralo a gcp-oauth.keys.json (asegúrate
 para la auenticacion 
 
 
-$env:GMAIL_OAUTH_PATH="C:\Users\carlos\Desktop\404-API-PY\GENESIS\GENESIS_BACKEND\secrets\gcp-oauth.keys.json"
-$env:GMAIL_CREDENTIALS_PATH="C:\Users\carlos\Desktop\404-API-PY\GENESIS\GENESIS_BACKEND\secrets\gmail-credentials.json"
-npx -y @gongrzhe/server-gmail-autoauth-mcp auth
+. Comando exacto (PowerShell) para autenticar gmail_personal:
+    $env:GMAIL_OAUTH_PATH="C:\Users\carlos\Desktop\404-API-PY\GENESIS\GENESIS_BACKEND\secrets\gcp-oauth.ke
+    ys.json"
+    $env:GMAIL_CREDENTIALS_PATH="C:\Users\carlos\Desktop\404-API-PY\GENESIS\GENESIS_BACKEND\secrets\gmail_
+    personal_token.json"
+    npx -y @gongrzhe/server-gmail-autoauth-mcp auth
+  (Se abrirá el navegador para iniciar sesión con tu cuenta personal y guardará el token exclusivamente en
+  secrets\gmail_personal_token.json.)
+  3. Para agregar luego una segunda o tercera cuenta (gmail_secundario / gmail_trabajo):
+      • Repite el mismo comando cambiando solo GMAIL_CREDENTIALS_PATH al archivo de token de esa cuenta:
+        $env:GMAIL_OAUTH_PATH="C:\Users\carlos\Desktop\404-API-PY\GENESIS\GENESIS_BACKEND\secrets\gcp-oaut
+        h.keys.json"
+        $env:GMAIL_CREDENTIALS_PATH="C:\Users\carlos\Desktop\404-API-PY\GENESIS\GENESIS_BACKEND\secrets\gm
+        ail_secundario_token.json"
+        npx -y @gongrzhe/server-gmail-autoauth-mcp auth
+
+      • Luego cambia "enabled": true en la entrada gmail_secundario (o gmail_trabajo) dentro de
+      GENESIS_BACKEND/mcp_servers.json y reinicia el backend.
+
 
 ------------------------------------------------------------------------------------------------------
 MCP DE GITHUB PASOS 

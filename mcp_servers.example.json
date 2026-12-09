@@ -1,21 +1,72 @@
 {
   "mcpServers": {
-    "gmail": {
+    "gmail_personal": {
       "enabled": false,
+      "description": "Cuenta principal personal",
       "transport": "stdio",
       "command": "npx",
       "args": ["-y", "@gongrzhe/server-gmail-autoauth-mcp"],
       "env": {
-        "GMAIL_OAUTH_PATH": "C:\\ruta\\a\\secrets\\gcp-oauth.keys.json",
-        "GMAIL_CREDENTIALS_PATH": "C:\\ruta\\a\\secrets\\gmail-credentials.json"
+        "GMAIL_OAUTH_PATH": "C:\\ruta\\a\\GENESIS_BACKEND\\secrets\\gcp-oauth-personal.keys.json",
+        "GMAIL_CREDENTIALS_PATH": "C:\\ruta\\a\\GENESIS_BACKEND\\secrets\\gmail_personal_token.json"
       },
-      "allowed_tools": [],
-      "blocked_tools": [
+      "allowed_tools": [
+        "search_emails",
+        "read_email",
         "send_email",
-        "delete_email",
-        "batch_delete_emails",
+        "draft_email",
         "modify_email",
-        "batch_modify_emails"
+        "delete_email"
+      ],
+      "blocked_tools": [],
+      "confirmation_required_tools": [
+        "delete_email"
+      ]
+    },
+    "gmail_secundario": {
+      "enabled": false,
+      "description": "Cuenta secundaria opcional",
+      "transport": "stdio",
+      "command": "npx",
+      "args": ["-y", "@gongrzhe/server-gmail-autoauth-mcp"],
+      "env": {
+        "GMAIL_OAUTH_PATH": "C:\\ruta\\a\\GENESIS_BACKEND\\secrets\\gcp-oauth.keys.json",
+        "GMAIL_CREDENTIALS_PATH": "C:\\ruta\\a\\GENESIS_BACKEND\\secrets\\gmail_secundario_token.json"
+      },
+      "allowed_tools": [
+        "search_emails",
+        "read_email",
+        "send_email",
+        "draft_email",
+        "modify_email",
+        "delete_email"
+      ],
+      "blocked_tools": [],
+      "confirmation_required_tools": [
+        "delete_email"
+      ]
+    },
+    "gmail_trabajo": {
+      "enabled": false,
+      "description": "Plantilla opcional para tercera cuenta de Gmail",
+      "transport": "stdio",
+      "command": "npx",
+      "args": ["-y", "@gongrzhe/server-gmail-autoauth-mcp"],
+      "env": {
+        "GMAIL_OAUTH_PATH": "C:\\ruta\\a\\GENESIS_BACKEND\\secrets\\gcp-oauth.keys.json",
+        "GMAIL_CREDENTIALS_PATH": "C:\\ruta\\a\\GENESIS_BACKEND\\secrets\\gmail_trabajo_token.json"
+      },
+      "allowed_tools": [
+        "search_emails",
+        "read_email",
+        "send_email",
+        "draft_email",
+        "modify_email",
+        "delete_email"
+      ],
+      "blocked_tools": [],
+      "confirmation_required_tools": [
+        "delete_email"
       ]
     }
   }

@@ -139,7 +139,14 @@ Fase 15, Lote 15.6: Superposición Central Absoluta de las 4 Estaciones + Retiro
 Fase 16: Rediseño y mejora del módulo de Memoria, donde podemos intervenir tanto el motor en GENESIS_BACKEND como la tarjeta orbital MemoryStationPanel en GENESIS_FRONTEND:
 
 Fase 16, Lote 16.2: Motor de Memoria Selectiva por Relevancia y Prioridad (GENESIS_BACKEND)
+
+Fase 16, Lote 16.3: Sincronización de Recuerdos Fijados (is_pinned) con el Backend (GENESIS_FRONTEND)
+
+Fase 16 — Lote 16.4: Rediseño Responsivo y Pulido 3D del Inspector Satélite de Memoria y Corrección del Parser de Rutas
+
+Fase 16, Lote 16.5: Limpieza Condicional de Rutas y Área de Descripción Expandida (GENESIS_FRONTEND)
 ------------------------------------------------------------------------------------------
+
 
 Esta segunda dirección se acerca mucho más a lo que describes: GÉNESIS como una presencia holográfica, no como un software tradicional.
 

@@ -1,58 +1,49 @@
 # ROL Y CONTEXTO
-Actúa como un Arquitecto Backend Senior especialista en Python, FastAPI, SQLite y Clean Architecture estricta en:
+Actúa como un Arquitecto Backend Senior especialista en Python, FastAPI, MCP y Clean Architecture en:
 `C:\Users\carlos\Desktop\404-API-PY\GENESIS\GENESIS_BACKEND`
 
-Ejecutaremos la **Fase 16 — Lote 16.2: Motor de Memoria Inteligente con Recuperación Selectiva por Relevancia (Ahorro de Tokens TPM en Groq), Soporte de Fijado (`is_pinned`) y Auto-Extracción Determinista**.
+En un turno de Gmail, `SkillRouter` activó `22/44 tools [core, web_search, dev_console, gmail]`, provocando payloads de `~3,500–4,400` tokens por paso y agotando el límite de `8,000 TPM` de `openai/gpt-oss-120b` y `openai/gpt-oss-20b` en 4 segundos (`HTTP 429`).
 
-# REGLAS ESTRICTAS DE ARQUITECTURA Y RENDIMIENTO
-- **Pureza Clean Architecture (AST):** `app/domain/` y `app/application/` **NO** deben importar absolutamente nada de `app/infrastructure/`, `app/presentation/`, `fastapi`, `sqlite3` ni librerías externas.
-- **Cero dependencias pesadas:** **NO** instales `sentence-transformers`, `torch`, `faiss`, `numpy` ni modelos locales. Todo el cálculo de relevancia debe resolverse en Python estándar (`re`, `unicodedata`, `math`) en menos de `2ms`.
-- **Compatibilidad retroactiva con SQLite:** Si la tabla de memorias existente no tiene las nuevas columnas (`is_pinned`, `updated_at`), migra automáticamente con `ALTER TABLE ... ADD COLUMN` dentro de `try/except` al inicializar el repositorio, **sin borrar ni alterar** los registros existentes.
+Necesito optimizar el consumo de tokens en turnos con herramientas MCP sin romper Clean Architecture ni perder funcionalidad multi-cuenta.
+
+# REGLAS ESTRICTAS
+- **Pureza Clean Architecture (AST):** `app/domain/` y `app/application/` NO deben importar nada de `app/infrastructure/` ni librerías externas.
+- **NO** toques nada dentro de `secrets/` ni desactives `gmail_personal` o `gmail_easymoney` en `mcp_servers.json`.
 - Inspecciona primero:
-  - `app/domain/` (entidad y puerto de repositorio de memoria)
-  - `app/application/use_cases/process_chat.py` (cómo se inyecta actualmente la memoria al prompt del sistema)
-  - `app/infrastructure/persistence/` (implementación SQLite de memoria)
-  - `app/presentation/api/` (rutas actuales de `/memory`)
-  - `app/infrastructure/config/settings.py`
+  - `app/application/services/skill_router.py`
+  - `app/application/use_cases/process_chat.py`
+  - `app/infrastructure/llm/openai_compatible_adapter.py`
+  - `app/infrastructure/config/settings.py` y `.env.example`
 
 # TAREAS A IMPLEMENTAR
 
-## 1. Extensión del Modelo de Memoria y Migración Segura (`domain` + `infrastructure` + `presentation`)
-- Añade al modelo de dominio de memoria los campos opcionales con valores por defecto seguros:
-  - `is_pinned: bool = False`
-  - `updated_at: Optional[str] = None`
-- Actualiza el repositorio SQLite para persistir y leer `is_pinned` y `updated_at` (con migración `ALTER TABLE` automática si la base de datos ya existía).
-- Expón en la API REST de memoria (`/memory`):
-  - Soporte opcional de `is_pinned` en `POST /memory` y en la respuesta de `GET /memory`.
-  - Un endpoint ligero `PATCH /memory/{key}/pin` (body `{"is_pinned": true|false}`) para fijar/desfijar recuerdos desde el frontend sin reescribir todo el contenido.
+## 1. Dieta Estricta en `SkillRouter` (`skill_router.py`)
+- Cuando el turno tenga intención de **correo (`gmail`)**:
+  - **NO** incluyas `web_search` ni `dev_console` a menos que el mensaje del usuario pida explícitamente buscar en internet o abrir/ejecutar consola/comandos locales.
+  - Reduce `core` al mínimo indispensable durante turnos de correo (evita inyectar tools de sistema/PC que no se usan para leer o responder correos).
+- **Enrutamiento por cuenta de Gmail (ahorro directo de 6 tools por llamada):**
+  - Si el mensaje menciona explícitamente `easymoney` / `secundario` / `prueba` (sin mencionar `personal` ni "ambas"/"dos cuentas"), inyecta **solo** las tools de `mcp_gmail_easymoney_*`.
+  - Si el mensaje menciona explícitamente `personal` / `principal` (o pide revisar correos sin mencionar `easymoney` ni "ambas"/"dos cuentas"), inyecta **solo** las tools de `mcp_gmail_personal_*` (cuenta por defecto).
+  - Si pide explícitamente comparar/revisar **ambas cuentas** (ej. *"dos cuentas"*, *"ambas"*, *"personal y easymoney"*), inyecta ambas (`12` tools).
+- **Meta:** En una consulta normal de correo, `SkillRouter` debe bajar de `22` tools a **`6–9` tools activas**.
 
-## 2. Recuperación Selectiva por Relevancia y Presupuesto de Tokens (`domain` / `application`)
-- Crea un servicio puro `MemoryRelevanceSelector` (en `app/domain/services/` o `app/application/services/`) que reciba la lista completa de memorias y el mensaje actual del usuario, y devuelva solo las más útiles bajo un presupuesto configurable:
-  - **Normalización ligera:** minúsculas, eliminación de tildes (`unicodedata.normalize('NFD', ...)`), tokenización alfanumérica y filtrado de stopwords básicas en español/inglés.
-  - **Criterios de puntuación:**
-    1. **Memorias fijadas (`is_pinned == True`):** siempre incluidas primero (hasta el límite configurado).
-    2. **Afinidad de proyecto/contexto:** si el mensaje menciona palabras clave de proyecto (ej. `creditrack`, `genesis`, `backend`, `frontend`, `mobile`, `ruta`, `carpeta`), otorga mayor puntaje a memorias cuya clave, categoría o contenido coincidan con esos términos.
-    3. **Solapamiento léxico:** coincidencia en `key` (peso alto), `category` (peso medio) y `value` (peso base).
-    4. **Fallback cuando el mensaje es genérico** (ej. *"hola"*, *"qué hora es"*): incluye únicamente las memorias fijadas (`is_pinned`) más las `2` más recientes de categoría `Identidad` o `Preferencias`, evitando enviar bloques largos de rutas de proyectos innecesariamente.
-  - **Presupuesto estricto de contexto:** Añade en `settings.py` (y `.env.example`):
-    - `MEMORY_MAX_CONTEXT_ITEMS: int = 6`
-    - `MEMORY_MAX_CONTEXT_CHARS: int = 1800`
-    Recorta/limita la selección para nunca superar `MEMORY_MAX_CONTEXT_CHARS`, protegiendo los 8,000 TPM de Groq.
-- Integra `MemoryRelevanceSelector` en `process_chat.py` al construir el contexto de memoria del sistema.
+## 2. Compactación de Salidas de Tools de Gmail (`process_chat.py`)
+- Antes de agregar el resultado de cualquier tool `mcp_gmail_*` al historial de mensajes enviado de vuelta al LLM:
+  - Compacta espacios/saltos de línea repetidos y recorta salidas excesivamente largas a un máximo configurable (ej. `MAX_GMAIL_TOOL_OUTPUT_CHARS = 2200`, con aviso `[...contenido truncado...]`).
+  - Evita que un correo con HTML o firmas largas infle el paso 2 y paso 3 del bucle en miles de tokens.
 
-## 3. Detector Determinista de Memoria Explícita (Sin llamadas extra al LLM)
-- Crea una utilidad ligera en `app/application/services/memory_extractor.py` que detecte patrones explícitos del usuario en español (ej. *"recuerda que..."*, *"guarda en memoria que..."*, *"no olvides que..."*, *"mi [clave] es..."*) y extraiga `(category, key, value)` de forma segura sin invocar al LLM.
-- Conéctalo en `process_chat.py` de forma no bloqueante (si detecta una instrucción explícita de recordar y la tool de memoria no fue invocada manualmente, guarda/actualiza el dato automáticamente y registra un `DEBUG` log).
+## 3. Compactación de Descripciones de Esquemas y Límite de Pasos (`process_chat.py`)
+- Verifica que en `process_chat.py` el historial reciente de conversación que se envía junto con tools esté acotado (para no arrastrar resultados viejos de tools de turnos anteriores dentro del contexto).
+- Si se alcanza el último paso permitido del bucle de herramientas, haz la llamada de síntesis final **sin el parámetro `tools`** (ahorrando todos los tokens de los esquemas JSON en el cierre de la respuesta).
 
-## 4. Tests Unitarios y Verificación AST
-- Crea `tests/test_smart_memory.py` con tests unitarios que verifiquen:
-  1. Prioridad de memorias con `is_pinned=True` y ordenamiento por relevancia según el mensaje (ej. preguntar por `creditrack` prioriza `creditrack_paths` sobre memorias no relacionadas).
-  2. Cumplimiento estricto de `MEMORY_MAX_CONTEXT_ITEMS` y `MEMORY_MAX_CONTEXT_CHARS`.
-  3. Migración automática segura en SQLite sobre una tabla previa sin `is_pinned` manteniendo los registros existentes.
-  4. Extracción determinista ante frases como *"recuerda que el puerto del backend es 8000"*.
-- Ejecuta el verificador AST de Clean Architecture (confirmando **0 imports prohibidos** en `app/domain/` y `app/application/`) y la suite completa de tests (`python -m unittest discover -s tests`).
+## 4. Reforzar la Cadena de Fallback en Groq (`openai_compatible_adapter.py` / `settings.py`)
+- Revisa la cadena de modelos de respaldo configurada para Groq (`GROQ_FALLBACK_MODELS` o equivalente).
+- Permite configurar un tercer modelo de respaldo ligero en Groq (por ejemplo `llama-3.3-70b-versatile` o `llama-3.1-8b-instant`, que suelen manejar cuotas de TPM independientes por modelo) para que, si `gpt-oss-120b` y `gpt-oss-20b` coinciden en HTTP 429, el turno pueda completarse sin fallar.
 
-# VERIFICACIÓN OBLIGATORIA
-1. Confirma **0 violaciones AST** en `app/domain/` y `app/application/`.
-2. Confirma que **todos los tests existentes + los nuevos de `test_smart_memory.py` pasen OK**.
-3. Entrégame un reporte breve con los archivos creados/modificados y el resultado de los tests.
+## 5. Tests y Verificación
+- Añade o actualiza tests en `tests/test_multi_gmail_mcp.py` verificando:
+  1. Que una consulta típica de correo (*"revisa mis últimos 3 correos"*) NO activa `web_search` ni `dev_console` y activa únicamente `mcp_gmail_personal_*`.
+  2. Que mencionar *"easymoney"* activa únicamente `mcp_gmail_easymoney_*`, y mencionar *"ambas cuentas"* activa ambas.
+  3. Que las salidas largas de tools de Gmail se truncan correctamente al presupuesto configurado.
+- Ejecuta el verificador AST de Clean Architecture (**0 violaciones**) y la suite completa (`python -m unittest discover -s tests`).
+- Entrégame un reporte breve con los archivos modificados, cuántas tools quedan activas en un turno de Gmail y el resultado de los tests.

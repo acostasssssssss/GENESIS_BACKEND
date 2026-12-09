@@ -36,6 +36,17 @@ GITHUB_HARD_BLOCKED_TOOLS: tuple[str, ...] = (
     "delete_branch",
 )
 
+GMAIL_STRICT_WHITELIST: frozenset[str] = frozenset(
+    {
+        "search_emails",
+        "read_email",
+        "send_email",
+        "draft_email",
+        "modify_email",
+        "delete_email",
+    }
+)
+
 
 @dataclass(frozen=True)
 class MCPServerConfig:
@@ -204,11 +215,21 @@ def load_mcp_server_configs(
                     if isinstance(raw_allowed, list)
                     else []
                 )
+                norm_server_name = str(server_name).strip().lower()
+                if norm_server_name.startswith("gmail") and not allowed_tools:
+                    allowed_tools = sorted(GMAIL_STRICT_WHITELIST)
 
                 raw_blocked = raw_cfg.get("blocked_tools") or []
                 blocked_tools = (
                     [str(t).strip() for t in raw_blocked if str(t).strip()]
                     if isinstance(raw_blocked, list)
+                    else []
+                )
+
+                raw_confirm = raw_cfg.get("confirmation_required_tools") or []
+                confirmation_required_tools = (
+                    [str(t).strip() for t in raw_confirm if str(t).strip()]
+                    if isinstance(raw_confirm, list)
                     else []
                 )
 
@@ -222,6 +243,7 @@ def load_mcp_server_configs(
                         enabled=True,
                         allowed_tools=allowed_tools,
                         blocked_tools=blocked_tools,
+                        confirmation_required_tools=confirmation_required_tools,
                     )
                 )
 

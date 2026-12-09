@@ -71,8 +71,48 @@ GMAIL_READ_CACHE_TOOLS: frozenset[str] = frozenset(
     }
 )
 GMAIL_READ_CACHE_TTL_SECONDS: float = 90.0
-GMAIL_MAX_OUTPUT_CHARS: int = 2500
+MAX_GMAIL_TOOL_OUTPUT_CHARS: int = 2200
+GMAIL_MAX_OUTPUT_CHARS: int = MAX_GMAIL_TOOL_OUTPUT_CHARS
 GMAIL_TRUNCATION_SUFFIX: str = "...[contenido truncado]"
+MAX_HISTORY_MESSAGES_FOR_LLM: int = 6
+MAX_HISTORY_MESSAGE_CHARS: int = 600
+
+_GMAIL_CONFIRMATION_SUFFIXES: tuple[str, ...] = (
+    "_delete_email",
+    "_batch_delete_emails",
+)
+_GMAIL_RECIPIENT_GUARD_SUFFIXES: tuple[str, ...] = (
+    "_send_email",
+    "_draft_email",
+)
+_GMAIL_READ_CACHE_SUFFIXES: tuple[str, ...] = (
+    "_search_emails",
+    "_read_email",
+    "_list_email_labels",
+)
+
+
+def _is_gmail_tool_with_suffix(name: str, suffixes: tuple[str, ...]) -> bool:
+    norm = (name or "").strip().lower()
+    return norm.startswith("mcp_gmail") and any(norm.endswith(s) for s in suffixes)
+
+
+def _is_confirmation_required_tool(name: str) -> bool:
+    return name in CONFIRMATION_REQUIRED_TOOLS or _is_gmail_tool_with_suffix(
+        name, _GMAIL_CONFIRMATION_SUFFIXES
+    )
+
+
+def _is_gmail_recipient_guard_tool(name: str) -> bool:
+    return name in GMAIL_RECIPIENT_GUARD_TOOLS or _is_gmail_tool_with_suffix(
+        name, _GMAIL_RECIPIENT_GUARD_SUFFIXES
+    )
+
+
+def _is_gmail_read_cache_tool(name: str) -> bool:
+    return name in GMAIL_READ_CACHE_TOOLS or _is_gmail_tool_with_suffix(
+        name, _GMAIL_READ_CACHE_SUFFIXES
+    )
 
 _GMAIL_READ_CACHE: dict[tuple[str, str, str], tuple[float, dict[str, Any]]] = {}
 
@@ -93,11 +133,19 @@ def _normalize_tool_args_key(arguments: dict[str, Any] | None) -> str:
         return str(sorted((arguments or {}).items()))
 
 
-def _truncate_text(text: str, max_chars: int = GMAIL_MAX_OUTPUT_CHARS) -> str:
-    if len(text) <= max_chars:
-        return text
+def _compact_whitespace(text: str) -> str:
+    cleaned = text.replace("\r\n", "\n").replace("\r", "\n")
+    cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    return cleaned.strip()
+
+
+def _truncate_text(text: str, max_chars: int = MAX_GMAIL_TOOL_OUTPUT_CHARS) -> str:
+    compacted = _compact_whitespace(text)
+    if len(compacted) <= max_chars:
+        return compacted
     cutoff = max(0, max_chars - len(GMAIL_TRUNCATION_SUFFIX))
-    return f"{text[:cutoff].rstrip()}{GMAIL_TRUNCATION_SUFFIX}"
+    return f"{compacted[:cutoff].rstrip()}{GMAIL_TRUNCATION_SUFFIX}"
 
 
 def _compact_gmail_value(value: Any, max_chars: int) -> Any:
@@ -115,12 +163,16 @@ def _compact_gmail_value(value: Any, max_chars: int) -> Any:
 
 def _compact_gmail_read_result(
     result: dict[str, Any],
-    max_chars: int = GMAIL_MAX_OUTPUT_CHARS,
+    max_chars: int = MAX_GMAIL_TOOL_OUTPUT_CHARS,
 ) -> dict[str, Any]:
     compacted = _compact_gmail_value(result, max_chars)
     if not isinstance(compacted, dict):
         return {"result": _truncate_text(str(compacted), max_chars)}
     return compacted
+
+
+def _is_any_gmail_tool(name: str) -> bool:
+    return (name or "").strip().lower().startswith("mcp_gmail")
 
 
 def _get_cached_gmail_read(
@@ -360,23 +412,24 @@ def _build_confirmation_metadata(
     arguments: dict[str, Any],
 ) -> tuple[str, str]:
     args = arguments or {}
-    if tool_name == "mcp_gmail_send_email":
+    norm_tool = (tool_name or "").strip().lower()
+    if norm_tool.startswith("mcp_gmail") and norm_tool.endswith("_send_email"):
         to_val = args.get("to") or args.get("recipient") or "destinatario"
         if isinstance(to_val, list):
             to_val = ", ".join(str(x) for x in to_val)
         subject = args.get("subject") or "sin asunto"
         return "Enviar correo", f"Enviar correo a {to_val} con asunto '{subject}'."
-    if tool_name == "mcp_gmail_delete_email":
+    if norm_tool.startswith("mcp_gmail") and norm_tool.endswith("_delete_email"):
         msg_id = args.get("messageId") or args.get("id") or "seleccionado"
         return "Eliminar correo", f"Eliminar el correo {msg_id}."
-    if tool_name == "mcp_gmail_batch_delete_emails":
+    if norm_tool.startswith("mcp_gmail") and norm_tool.endswith("_batch_delete_emails"):
         ids = args.get("messageIds") or args.get("ids") or []
         count = len(ids) if isinstance(ids, list) else 0
         return "Eliminar correos", f"Eliminar {count} correos seleccionados."
-    if tool_name == "mcp_gmail_modify_email":
+    if norm_tool.startswith("mcp_gmail") and norm_tool.endswith("_modify_email"):
         msg_id = args.get("messageId") or args.get("id") or "seleccionado"
         return "Modificar correo", f"Modificar etiquetas del correo {msg_id}."
-    if tool_name == "mcp_gmail_batch_modify_emails":
+    if norm_tool.startswith("mcp_gmail") and norm_tool.endswith("_batch_modify_emails"):
         ids = args.get("messageIds") or args.get("ids") or []
         count = len(ids) if isinstance(ids, list) else 0
         return "Modificar correos", f"Modificar etiquetas de {count} correos."
@@ -633,7 +686,7 @@ class ProcessChatUseCase:
 
         recent_messages = await self._conversation_repo.get_recent_messages(
             session_id=session.id,
-            limit=8,
+            limit=MAX_HISTORY_MESSAGES_FOR_LLM,
         )
         active_facts = await self._memory_repo.get_active_facts(limit=100)
         memory_context = self._memory_selector.build_memory_context(
@@ -648,7 +701,10 @@ class ProcessChatUseCase:
         )
 
         conversation_payload = [
-            {"role": msg.role, "content": msg.content}
+            {
+                "role": msg.role,
+                "content": _truncate_text(msg.content, MAX_HISTORY_MESSAGE_CHARS),
+            }
             for msg in recent_messages
             if msg.role in {"user", "assistant"}
         ]
@@ -661,12 +717,12 @@ class ProcessChatUseCase:
         )
 
         async def execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-            if name in GMAIL_READ_CACHE_TOOLS:
+            if _is_gmail_read_cache_tool(name):
                 cached = _get_cached_gmail_read(session.id, name, arguments)
                 if cached is not None:
                     return cached
 
-            if name in GMAIL_RECIPIENT_GUARD_TOOLS:
+            if _is_gmail_recipient_guard_tool(name):
                 validation_error = _validate_gmail_recipients(arguments)
                 if validation_error is not None:
                     return {
@@ -675,7 +731,7 @@ class ProcessChatUseCase:
                         "tool_name": name,
                     }
 
-            needs_confirmation = name in CONFIRMATION_REQUIRED_TOOLS or (
+            needs_confirmation = _is_confirmation_required_tool(name) or (
                 name == "dev_run_command"
                 and _is_destructive_console_command(
                     str((arguments or {}).get("command", ""))
@@ -736,9 +792,10 @@ class ProcessChatUseCase:
                     arguments=confirmed_args,
                     summary=summary_text,
                 )
-            if name in GMAIL_READ_CACHE_TOOLS and isinstance(result, dict):
+            if _is_any_gmail_tool(name) and isinstance(result, dict):
                 result = _compact_gmail_read_result(result)
-                _set_cached_gmail_read(session.id, name, arguments, result)
+                if _is_gmail_read_cache_tool(name):
+                    _set_cached_gmail_read(session.id, name, arguments, result)
             return result
 
         all_tool_defs = self._skill_registry.list_definitions()

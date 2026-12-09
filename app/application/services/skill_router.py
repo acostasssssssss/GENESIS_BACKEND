@@ -148,7 +148,7 @@ _DEV_CONSOLE_KEYWORDS: tuple[str, ...] = (
     "comando",
     "comandos",
     "ejecuta",
-    "corre",
+    "corre ",
     "test",
     "tests",
     "pytest",
@@ -262,6 +262,99 @@ _GITHUB_CLOUD_EXCLUSIVE_SIGNALS: tuple[str, ...] = (
 )
 
 
+_GMAIL_EXPLICIT_WEB_SIGNALS: tuple[str, ...] = (
+    "internet",
+    "en la web",
+    "google",
+    "clima",
+    "temperatura",
+    "noticias",
+    "noticia",
+    "precio",
+    "protocolo_bienvenida",
+)
+
+_GMAIL_EXPLICIT_DEV_CONSOLE_SIGNALS: tuple[str, ...] = (
+    "consola",
+    "terminal",
+    "cmd",
+    "powershell",
+    "comando",
+    "comandos",
+    "ejecuta ",
+    "corre ",
+    "pytest",
+    "unittest",
+    "npm",
+    "cargo",
+    "build",
+    "compila",
+    "agente",
+    "agy",
+    "ag ",
+)
+
+_GMAIL_BOTH_ACCOUNTS_SIGNALS: tuple[str, ...] = (
+    "ambas",
+    "ambos",
+    "dos cuentas",
+    "las dos",
+    "todas las cuentas",
+    "todas mis cuentas",
+    "todos mis correos",
+)
+
+_GMAIL_EASYMONEY_SIGNALS: tuple[str, ...] = (
+    "easymoney",
+    "easy money",
+    "secundario",
+    "secundaria",
+    "prueba",
+    "pruebas",
+)
+
+_GMAIL_PERSONAL_SIGNALS: tuple[str, ...] = (
+    "personal",
+    "principal",
+    "acosta",
+)
+
+
+def _select_gmail_account_scope(
+    user_norm: str,
+    combined_norm: str,
+    all_tools: list[Any],
+) -> set[str] | None:
+    """Determina qué prefijos de cuentas Gmail inyectar (None = sin restricción/todas)."""
+    tool_names = [_extract_tool_name(t).strip().lower() for t in all_tools]
+    has_personal = any(n.startswith("mcp_gmail_personal_") for n in tool_names)
+    has_easymoney = any(n.startswith("mcp_gmail_easymoney_") for n in tool_names)
+
+    # Si no hay configuración multi-cuenta (ej. legacy mcp_gmail_*), no filtrar por cuenta
+    if not (has_personal or has_easymoney):
+        return None
+
+    # Evaluar primero el mensaje actual; si no especifica cuenta, revisar contexto reciente
+    for text in (user_norm, combined_norm):
+        if not text:
+            continue
+        wants_both = _matches_any(text, _GMAIL_BOTH_ACCOUNTS_SIGNALS)
+        wants_easymoney = _matches_any(text, _GMAIL_EASYMONEY_SIGNALS)
+        wants_personal = _matches_any(text, _GMAIL_PERSONAL_SIGNALS)
+
+        if wants_both or (wants_easymoney and wants_personal):
+            return None
+        if wants_easymoney and has_easymoney:
+            return {"mcp_gmail_easymoney_"}
+        if wants_personal and has_personal:
+            return {"mcp_gmail_personal_"}
+
+    # Cuenta por defecto cuando el usuario pide correos sin especificar cuenta
+    if has_personal:
+        return {"mcp_gmail_personal_"}
+    return None
+
+
 def _normalize(text: str) -> str:
     decomposed = unicodedata.normalize("NFD", text.lower())
     without_accents = "".join(
@@ -289,8 +382,8 @@ def _extract_message_content(msg: Any) -> str:
 
 
 def classify_tool_group(tool_name: str) -> str:
-    name = (tool_name or "").strip()
-    if name.startswith("mcp_gmail_"):
+    name = (tool_name or "").strip().lower()
+    if name.startswith("mcp_gmail"):
         return "gmail"
     if name.startswith("mcp_github_"):
         return "mcp_github"
@@ -334,6 +427,7 @@ def select_tools_with_groups(
 
     context_parts = [_extract_message_content(m) for m in (recent_messages or [])[-2:]]
     context_parts.append(user_message or "")
+    user_norm = _normalize(user_message or "")
     combined_norm = _normalize(" ".join(p for p in context_parts if p))
 
     active_groups: set[str] = {"core"}
@@ -388,20 +482,52 @@ def select_tools_with_groups(
     if _matches_any(combined_norm, _WEB_SEARCH_KEYWORDS) or not specific_activated:
         active_groups.add("web_search")
 
+    # Dieta estricta de TPM en turnos de Gmail:
+    # evita arrastrar web_search o dev_console por palabras ambiguas ("busca", "hoy", "resumen", "error")
+    gmail_diet_active = "gmail" in active_groups
+    if gmail_diet_active:
+        if "web_search" in active_groups and not _matches_any(
+            user_norm, _GMAIL_EXPLICIT_WEB_SIGNALS
+        ):
+            active_groups.discard("web_search")
+        if "dev_console" in active_groups and not _matches_any(
+            user_norm, _GMAIL_EXPLICIT_DEV_CONSOLE_SIGNALS
+        ):
+            active_groups.discard("dev_console")
+
     if has_pending_confirmation:
         active_groups.update({"gmail", "os_files", "dev_console"})
+
+    gmail_allowed_prefixes = (
+        _select_gmail_account_scope(user_norm, combined_norm, all_tools)
+        if "gmail" in active_groups
+        else None
+    )
 
     selected: list[Any] = []
     present_groups: list[str] = []
     seen_groups: set[str] = set()
 
     for tool in all_tools:
-        group = classify_tool_group(_extract_tool_name(tool))
-        if group in active_groups:
-            selected.append(tool)
-            if group not in seen_groups:
-                seen_groups.add(group)
-                present_groups.append(group)
+        tool_name = _extract_tool_name(tool)
+        norm_tool_name = tool_name.strip().lower()
+        group = classify_tool_group(tool_name)
+        if group not in active_groups:
+            continue
+        # En dieta Gmail, omitir get_system_info para reducir tokens innecesarios
+        if gmail_diet_active and norm_tool_name == "get_system_info":
+            continue
+        # Enrutamiento por cuenta de Gmail (personal / easymoney / ambas)
+        if (
+            group == "gmail"
+            and gmail_allowed_prefixes is not None
+            and not any(norm_tool_name.startswith(p) for p in gmail_allowed_prefixes)
+        ):
+            continue
+        selected.append(tool)
+        if group not in seen_groups:
+            seen_groups.add(group)
+            present_groups.append(group)
 
     return selected, present_groups
 

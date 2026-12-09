@@ -43,6 +43,18 @@ def strip_thinking_blocks(text: str) -> str:
     return cleaned.strip()
 
 
+def _is_tool_call_validation_error(status_code: int, response_text: str) -> bool:
+    """Detecta HTTP 400 de Groq por tool_call malformada (ej. tokens <|...|> fugados)."""
+    if status_code != 400:
+        return False
+    lower = (response_text or "").lower()
+    return (
+        "tool call validation failed" in lower
+        or "tool_use_failed" in lower
+        or "attempted to call tool" in lower
+    )
+
+
 class OpenAICompatibleLLMAdapter(LLMProviderPort):
     def __init__(
         self,
@@ -237,6 +249,42 @@ class OpenAICompatibleLLMAdapter(LLMProviderPort):
                         )
                         continue
                     break
+
+                if _is_tool_call_validation_error(status_code, response.text):
+                    logger.warning(
+                        "Modelo '%s' (%s) falló validación de tool_call (HTTP 400: %s). "
+                        "Reintentando 1 vez con temperature=0.0.",
+                        model_id,
+                        self._provider_name,
+                        response.text[:180],
+                    )
+                    retry_body = {**body, "temperature": 0.0}
+                    response = await client.post(url, headers=headers, json=retry_body)
+                    status_code = response.status_code
+
+                    if status_code < 400:
+                        data = response.json()
+                        actual_model = str(data.get("model") or model_id)
+                        return data, actual_model
+
+                    if _is_tool_call_validation_error(status_code, response.text) or status_code in RETRYABLE_HTTP_STATUS:
+                        if status_code == 429:
+                            saw_rate_limit = True
+                        last_exc = LLMProviderError(
+                            f"HTTP {status_code} en {self._provider_name} ({model_id}): {response.text[:180]}"
+                        )
+                        if has_next:
+                            next_model = candidates[idx + 1]
+                            logger.warning(
+                                "Reintento con temperature=0.0 también falló en '%s' (%s, HTTP %s). "
+                                "Cambiando a respaldo '%s'.",
+                                model_id,
+                                self._provider_name,
+                                status_code,
+                                next_model,
+                            )
+                            continue
+                        break
 
                 if status_code >= 400:
                     raise LLMProviderError(

@@ -14,7 +14,7 @@ class Settings(BaseSettings):
     GROQ_API_KEY: str = ""
     GROQ_BASE_URL: str = "https://api.groq.com/openai/v1"
     GROQ_MODEL: str = "openai/gpt-oss-120b"
-    GROQ_FALLBACK_MODELS: str = "openai/gpt-oss-20b"
+    GROQ_FALLBACK_MODELS: str = "openai/gpt-oss-20b,llama-3.1-8b-instant"
     GROQ_TIMEOUT_SECONDS: float = 18.0
     GEMINI_API_KEY: str = ""
     ENABLE_GEMINI_FALLBACK: bool = False

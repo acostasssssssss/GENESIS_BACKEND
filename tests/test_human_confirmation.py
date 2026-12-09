@@ -466,7 +466,7 @@ class TestHumanConfirmation(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("llama-3.3-70b-versatile", settings.groq_model_chain)
         self.assertEqual(
             default_settings.groq_model_chain,
-            ["openai/gpt-oss-120b", "openai/gpt-oss-20b"],
+            ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "llama-3.1-8b-instant"],
         )
 
     async def test_reviewed_draft_send_executes_directly_without_confirmation(
