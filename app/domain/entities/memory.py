@@ -14,5 +14,6 @@ class MemoryFactEntity:
     id: int | None = None
     importance: int = 1
     is_active: bool = True
+    is_pinned: bool = False
     created_at: datetime = field(default_factory=_utcnow)
-    updated_at: datetime = field(default_factory=_utcnow)
+    updated_at: datetime | str | None = field(default_factory=_utcnow)

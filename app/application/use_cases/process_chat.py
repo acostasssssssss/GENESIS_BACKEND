@@ -7,6 +7,8 @@ from typing import Any
 import unicodedata
 
 from app.application.dto.chat_dto import ProcessChatInput, ProcessChatOutput
+from app.application.services.memory_extractor import extract_explicit_memory
+from app.application.services.memory_relevance import MemoryRelevanceSelector
 from app.application.services.pending_confirmation import (
     PendingAction,
     PendingConfirmationStore,
@@ -436,6 +438,8 @@ class ProcessChatUseCase:
         skill_registry: SkillRegistryPort,
         confirmation_store: ConfirmationStorePort | None = None,
         pending_confirmation_store: PendingConfirmationStore | None = None,
+        max_memory_items: int = 6,
+        max_memory_chars: int = 1800,
     ) -> None:
         self._conversation_repo = conversation_repo
         self._memory_repo = memory_repo
@@ -446,6 +450,10 @@ class ProcessChatUseCase:
             pending_confirmation_store
             if pending_confirmation_store is not None
             else default_pending_confirmation_store
+        )
+        self._memory_selector = MemoryRelevanceSelector(
+            max_items=max_memory_items,
+            max_chars=max_memory_chars,
         )
 
     @staticmethod
@@ -627,8 +635,11 @@ class ProcessChatUseCase:
             session_id=session.id,
             limit=8,
         )
-        active_facts = await self._memory_repo.get_active_facts(limit=20)
-        memory_context = self._format_memory_context(active_facts)
+        active_facts = await self._memory_repo.get_active_facts(limit=100)
+        memory_context = self._memory_selector.build_memory_context(
+            user_message=data.message,
+            facts=active_facts,
+        )
 
         await self._conversation_repo.save_message(
             session_id=session.id,
@@ -764,6 +775,29 @@ class ProcessChatUseCase:
         )
 
         tools_used = [trace.name for trace in llm_reply.tools_used]
+
+        # Auto-extracción determinista no bloqueante si el LLM no invocó tool de memoria
+        if (
+            "save_memory_fact" not in tools_used
+            and "delete_memory_fact" not in tools_used
+        ):
+            extracted = extract_explicit_memory(data.message)
+            if extracted is not None:
+                try:
+                    await self._memory_repo.upsert_fact(
+                        category=extracted.category,
+                        key=extracted.key,
+                        content=extracted.content,
+                        importance=extracted.importance,
+                    )
+                    logger.debug(
+                        "Auto-memoria extraída: [%s] %s = %s",
+                        extracted.category,
+                        extracted.key,
+                        extracted.content,
+                    )
+                except Exception as exc:
+                    logger.debug("Auto-memoria omitida por error: %s", exc)
 
         await emit(
             AgentEvent(

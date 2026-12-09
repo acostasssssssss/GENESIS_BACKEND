@@ -32,6 +32,7 @@ class ManageMemoryUseCase:
         key: str,
         content: str,
         importance: int = 3,
+        is_pinned: bool | None = None,
     ) -> MemoryFactEntity:
         norm_key = key.strip().lower().replace(" ", "_")
         norm_content = content.strip()
@@ -44,11 +45,28 @@ class ManageMemoryUseCase:
         if norm_cat not in VALID_CATEGORIES:
             norm_cat = "general"
 
+        if is_pinned is not None:
+            return await self._memory_repo.upsert_fact(
+                category=norm_cat,
+                key=norm_key,
+                content=norm_content,
+                importance=importance,
+                is_pinned=bool(is_pinned),
+            )
         return await self._memory_repo.upsert_fact(
             category=norm_cat,
             key=norm_key,
             content=norm_content,
             importance=importance,
+        )
+
+    async def set_pinned(self, key: str, is_pinned: bool) -> MemoryFactEntity | None:
+        norm_key = key.strip().lower().replace(" ", "_")
+        if not norm_key:
+            raise ValueError("La clave del recuerdo ('key') no puede estar vacía.")
+        return await self._memory_repo.set_fact_pinned(
+            key=norm_key,
+            is_pinned=bool(is_pinned),
         )
 
     async def delete_fact(self, fact_id: int) -> bool:

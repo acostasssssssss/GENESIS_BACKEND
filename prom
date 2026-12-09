@@ -1,62 +1,58 @@
 # ROL Y CONTEXTO
-Actúa como un Arquitecto Backend Senior especialista en Python 3.12, FastAPI y Clean Architecture en:
+Actúa como un Arquitecto Backend Senior especialista en Python, FastAPI, SQLite y Clean Architecture estricta en:
 `C:\Users\carlos\Desktop\404-API-PY\GENESIS\GENESIS_BACKEND`
 
-Ejecutaremos la **Fase 14 — Lote 14.1: Integración de ElevenLabs TTS con Fallback Automático al Proveedor Gratuito Existente**.
+Ejecutaremos la **Fase 16 — Lote 16.2: Motor de Memoria Inteligente con Recuperación Selectiva por Relevancia (Ahorro de Tokens TPM en Groq), Soporte de Fijado (`is_pinned`) y Auto-Extracción Determinista**.
 
-# REGLA ESTRICTA DE ALCANCE
-- **REGLA DE DEPENDENCIA ESTRICTA:** `app/domain/` y `app/application/` deben mantener **0 imports externos** (solo stdlib y módulos internos).
-- **NO** instales el SDK `elevenlabs` ni paquetes pip nuevos: usa `httpx` (ya presente en el proyecto) para consumir la API REST oficial de ElevenLabs.
-- **NO** toques `alembic/`, modelos ORM, `wake_word_adapter.py`, `cli_job_manager.py`, `dev_console_tools.py`, `git_local_tools.py`, `screen_vision_tools.py` ni `mcp/`.
-- Inspecciona primero cómo funciona actualmente `/voice/speak`:
-  - El router/endpoint de voz (`POST /voice/speak`)
-  - El puerto/servicio TTS existente y su adaptador actual (ej. Edge-TTS u otro)
-  - `app/infrastructure/config/settings.py`, `.env` y `.env.example`
-  - Contenedor de dependencias / wiring en `app/main.py` o `dependencies.py`
+# REGLAS ESTRICTAS DE ARQUITECTURA Y RENDIMIENTO
+- **Pureza Clean Architecture (AST):** `app/domain/` y `app/application/` **NO** deben importar absolutamente nada de `app/infrastructure/`, `app/presentation/`, `fastapi`, `sqlite3` ni librerías externas.
+- **Cero dependencias pesadas:** **NO** instales `sentence-transformers`, `torch`, `faiss`, `numpy` ni modelos locales. Todo el cálculo de relevancia debe resolverse en Python estándar (`re`, `unicodedata`, `math`) en menos de `2ms`.
+- **Compatibilidad retroactiva con SQLite:** Si la tabla de memorias existente no tiene las nuevas columnas (`is_pinned`, `updated_at`), migra automáticamente con `ALTER TABLE ... ADD COLUMN` dentro de `try/except` al inicializar el repositorio, **sin borrar ni alterar** los registros existentes.
+- Inspecciona primero:
+  - `app/domain/` (entidad y puerto de repositorio de memoria)
+  - `app/application/use_cases/process_chat.py` (cómo se inyecta actualmente la memoria al prompt del sistema)
+  - `app/infrastructure/persistence/` (implementación SQLite de memoria)
+  - `app/presentation/api/` (rutas actuales de `/memory`)
+  - `app/infrastructure/config/settings.py`
 
 # TAREAS A IMPLEMENTAR
 
-1. **Variables de configuración (`settings.py`, `.env`, `.env.example`):**
-   - Agrega (sin hardcodear claves):
-     - `TTS_PROVIDER`: `"edge"` (o el nombre actual por defecto en `.env.example`) / soporta `"elevenlabs"` y el proveedor actual.
-     - `TTS_FALLBACK_ENABLED`: `true` por defecto.
-     - `ELEVENLABS_API_KEY`: `""` por defecto.
-     - `ELEVENLABS_VOICE_ID`: `""` por defecto (deja un comentario en `.env.example` indicando cómo copiar el Voice ID desde ElevenLabs).
-     - `ELEVENLABS_MODEL_ID`: `"eleven_flash_v2_5"` por defecto.
-     - `ELEVENLABS_OUTPUT_FORMAT`: `"mp3_44100_128"` por defecto.
-     - `ELEVENLABS_STABILITY`: `0.5` por defecto.
-     - `ELEVENLABS_SIMILARITY_BOOST`: `0.75` por defecto.
-     - `ELEVENLABS_STYLE`: `0.0` por defecto.
-     - `ELEVENLABS_TIMEOUT_SECONDS`: `15.0` por defecto.
+## 1. Extensión del Modelo de Memoria y Migración Segura (`domain` + `infrastructure` + `presentation`)
+- Añade al modelo de dominio de memoria los campos opcionales con valores por defecto seguros:
+  - `is_pinned: bool = False`
+  - `updated_at: Optional[str] = None`
+- Actualiza el repositorio SQLite para persistir y leer `is_pinned` y `updated_at` (con migración `ALTER TABLE` automática si la base de datos ya existía).
+- Expón en la API REST de memoria (`/memory`):
+  - Soporte opcional de `is_pinned` en `POST /memory` y en la respuesta de `GET /memory`.
+  - Un endpoint ligero `PATCH /memory/{key}/pin` (body `{"is_pinned": true|false}`) para fijar/desfijar recuerdos desde el frontend sin reescribir todo el contenido.
 
-2. **Adaptador `ElevenLabsTTSAdapter` en `app/infrastructure/voice/` (o carpeta TTS existente):**
-   - Implementa la misma interfaz/puerto que el adaptador TTS actual para mantener compatibilidad total con `POST /voice/speak` (devolviendo bytes `audio/mpeg`).
-   - Endpoint: `POST https://api.elevenlabs.io/v1/text-to-speech/{voice_id}?output_format={output_format}`
-   - Headers:
-     - `xi-api-key`: `ELEVENLABS_API_KEY`
-     - `Content-Type`: `application/json`
-     - `Accept`: `audio/mpeg`
-   - Payload JSON:
-     - `text`: texto limpiado (elimina marcas Markdown simples como `**`, `__`, `` ` ``, `#` y espacios redundantes para ahorrar créditos y mejorar la dicción).
-     - `model_id`: `ELEVENLABS_MODEL_ID`
-     - `voice_settings`: `{"stability": ..., "similarity_boost": ..., "style": ...}`
-   - Manejo de errores limpio: si falta `ELEVENLABS_API_KEY` o `ELEVENLABS_VOICE_ID`, o si ElevenLabs responde `401`, `402`, `429`, `5xx` o timeout, lanza una excepción controlada interna y registra un `WARNING` claro (sin exponer la API key en logs).
+## 2. Recuperación Selectiva por Relevancia y Presupuesto de Tokens (`domain` / `application`)
+- Crea un servicio puro `MemoryRelevanceSelector` (en `app/domain/services/` o `app/application/services/`) que reciba la lista completa de memorias y el mensaje actual del usuario, y devuelva solo las más útiles bajo un presupuesto configurable:
+  - **Normalización ligera:** minúsculas, eliminación de tildes (`unicodedata.normalize('NFD', ...)`), tokenización alfanumérica y filtrado de stopwords básicas en español/inglés.
+  - **Criterios de puntuación:**
+    1. **Memorias fijadas (`is_pinned == True`):** siempre incluidas primero (hasta el límite configurado).
+    2. **Afinidad de proyecto/contexto:** si el mensaje menciona palabras clave de proyecto (ej. `creditrack`, `genesis`, `backend`, `frontend`, `mobile`, `ruta`, `carpeta`), otorga mayor puntaje a memorias cuya clave, categoría o contenido coincidan con esos términos.
+    3. **Solapamiento léxico:** coincidencia en `key` (peso alto), `category` (peso medio) y `value` (peso base).
+    4. **Fallback cuando el mensaje es genérico** (ej. *"hola"*, *"qué hora es"*): incluye únicamente las memorias fijadas (`is_pinned`) más las `2` más recientes de categoría `Identidad` o `Preferencias`, evitando enviar bloques largos de rutas de proyectos innecesariamente.
+  - **Presupuesto estricto de contexto:** Añade en `settings.py` (y `.env.example`):
+    - `MEMORY_MAX_CONTEXT_ITEMS: int = 6`
+    - `MEMORY_MAX_CONTEXT_CHARS: int = 1800`
+    Recorta/limita la selección para nunca superar `MEMORY_MAX_CONTEXT_CHARS`, protegiendo los 8,000 TPM de Groq.
+- Integra `MemoryRelevanceSelector` en `process_chat.py` al construir el contexto de memoria del sistema.
 
-3. **Adaptador/Orquestador con Fallback Automático (Híbrido Open Source):**
-   - Crea un wrapper limpio en infraestructura (ej. `FallbackTTSAdapter`) o configura la inyección de dependencias de modo que:
-     - Si `TTS_PROVIDER == "elevenlabs"`: intenta sintetizar primero con `ElevenLabsTTSAdapter`.
-     - Si falla (sin clave, cuota agotada `401`/`402`/`429`, error de red o timeout) y `TTS_FALLBACK_ENABLED=true`: hace fallback transparente al adaptador TTS gratuito existente, registra un `WARNING` indicando el motivo y devuelve el audio normalmente sin romper el frontend.
-     - Si `TTS_PROVIDER` es el proveedor gratuito actual: usa directamente ese proveedor sin llamar a ElevenLabs.
-   - Mantén exactamente el mismo contrato HTTP de `POST /voice/speak` (`Content-Type: audio/mpeg` o el que espere el HUD actual) para no requerir cambios en el frontend.
+## 3. Detector Determinista de Memoria Explícita (Sin llamadas extra al LLM)
+- Crea una utilidad ligera en `app/application/services/memory_extractor.py` que detecte patrones explícitos del usuario en español (ej. *"recuerda que..."*, *"guarda en memoria que..."*, *"no olvides que..."*, *"mi [clave] es..."*) y extraiga `(category, key, value)` de forma segura sin invocar al LLM.
+- Conéctalo en `process_chat.py` de forma no bloqueante (si detecta una instrucción explícita de recordar y la tool de memoria no fue invocada manualmente, guarda/actualiza el dato automáticamente y registra un `DEBUG` log).
 
-4. **Tests Unitarios (`tests/test_elevenlabs_tts.py`):**
-   - Sin red ni API key real (mockeando `httpx.AsyncClient` / `httpx.Client`):
-     - Verifica que `ElevenLabsTTSAdapter` envía `xi-api-key`, `model_id="eleven_flash_v2_5"`, `voice_settings` y texto limpio (sin `**` ni backticks) a la URL correcta y devuelve los bytes MP3.
-     - Verifica que si ElevenLabs devuelve `401` o `429` (cuota agotada) o timeout y `TTS_FALLBACK_ENABLED=true`, el wrapper cae automáticamente al adaptador TTS gratuito y devuelve audio válido.
-     - Verifica que si `ELEVENLABS_API_KEY` está vacía con `TTS_PROVIDER="elevenlabs"`, degrada limpiamente al fallback sin crashear.
-     - Verifica que si `TTS_PROVIDER` es el proveedor gratuito, nunca invoca a ElevenLabs.
+## 4. Tests Unitarios y Verificación AST
+- Crea `tests/test_smart_memory.py` con tests unitarios que verifiquen:
+  1. Prioridad de memorias con `is_pinned=True` y ordenamiento por relevancia según el mensaje (ej. preguntar por `creditrack` prioriza `creditrack_paths` sobre memorias no relacionadas).
+  2. Cumplimiento estricto de `MEMORY_MAX_CONTEXT_ITEMS` y `MEMORY_MAX_CONTEXT_CHARS`.
+  3. Migración automática segura en SQLite sobre una tabla previa sin `is_pinned` manteniendo los registros existentes.
+  4. Extracción determinista ante frases como *"recuerda que el puerto del backend es 8000"*.
+- Ejecuta el verificador AST de Clean Architecture (confirmando **0 imports prohibidos** en `app/domain/` y `app/application/`) y la suite completa de tests (`python -m unittest discover -s tests`).
 
 # VERIFICACIÓN OBLIGATORIA
-1. Ejecuta el chequeo AST confirmando **0 imports prohibidos** en `app/domain/` y `app/application/`.
-2. Ejecuta toda la suite de tests en el `venv` y confirma que todos pasan.
-3. Entrégame un reporte breve con los archivos creados/modificados y el total de tests pasando.
+1. Confirma **0 violaciones AST** en `app/domain/` y `app/application/`.
+2. Confirma que **todos los tests existentes + los nuevos de `test_smart_memory.py` pasen OK**.
+3. Entrégame un reporte breve con los archivos creados/modificados y el resultado de los tests.

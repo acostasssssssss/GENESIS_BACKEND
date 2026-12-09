@@ -56,8 +56,17 @@ class MemoryRepositoryPort(ABC):
         key: str,
         content: str,
         importance: int = 3,
+        is_pinned: bool | None = None,
     ) -> MemoryFactEntity:
         """Crea o actualiza un hecho activo por clave normalizada."""
+
+    async def set_fact_pinned(
+        self,
+        key: str,
+        is_pinned: bool,
+    ) -> MemoryFactEntity | None:
+        """Fija o desfija un hecho activo por su clave normalizada."""
+        return None
 
     @abstractmethod
     async def delete_fact_by_id(self, fact_id: int) -> bool:

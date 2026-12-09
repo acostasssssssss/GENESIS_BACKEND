@@ -6,6 +6,10 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.infrastructure.config.settings import settings
 from app.infrastructure.mcp import mcp_bridge
+from app.infrastructure.persistence.sqlalchemy.database import get_engine
+from app.infrastructure.persistence.sqlalchemy.repositories import (
+    ensure_memory_table_columns,
+)
 from app.infrastructure.skills import default_skill_registry
 from app.presentation.api.routers import (
     chat,
@@ -33,6 +37,16 @@ async def lifespan(app: FastAPI):
         settings.ENVIRONMENT,
         settings.genesis_mode,
     )
+    if settings.DATABASE_URL.strip():
+        try:
+            added_cols = await ensure_memory_table_columns(get_engine())
+            if added_cols:
+                logger.info(
+                    "Auto-migración memory_facts completada: +%s",
+                    ", ".join(added_cols),
+                )
+        except Exception as exc:
+            logger.debug("Auto-migración inicial omitida: %s", exc)
     mcp_skills = await mcp_bridge.startup(default_skill_registry)
     if mcp_skills:
         logger.info("Skills MCP activas: %s", ", ".join(mcp_skills))

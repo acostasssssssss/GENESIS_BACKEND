@@ -4,6 +4,7 @@ from app.application.use_cases.manage_memory import ManageMemoryUseCase
 from app.presentation.api.dependencies import get_manage_memory_use_case
 from app.presentation.api.schemas.memory import (
     MemoryFactCreate,
+    MemoryFactPinUpdate,
     MemoryFactResponse,
     MemoryListResponse,
 )
@@ -40,6 +41,7 @@ async def create_or_update_memory_fact(
             key=payload.key,
             content=payload.content,
             importance=payload.importance,
+            is_pinned=payload.is_pinned,
         )
     except ValueError as exc:
         raise HTTPException(
@@ -47,6 +49,28 @@ async def create_or_update_memory_fact(
             detail=str(exc),
         ) from exc
 
+    return MemoryFactResponse.model_validate(fact)
+
+
+@router.patch("/{key}/pin", response_model=MemoryFactResponse)
+async def toggle_memory_fact_pin(
+    key: str,
+    payload: MemoryFactPinUpdate,
+    use_case: ManageMemoryUseCase = Depends(get_manage_memory_use_case),
+) -> MemoryFactResponse:
+    try:
+        fact = await use_case.set_pinned(key=key, is_pinned=payload.is_pinned)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+    if fact is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"El recuerdo con key='{key}' no existe.",
+        )
     return MemoryFactResponse.model_validate(fact)
 
 

@@ -138,6 +138,8 @@ def get_process_chat_use_case(
         memory_repo=memory_repo,
         llm_provider=llm_provider,
         skill_registry=skill_registry,
+        max_memory_items=settings.MEMORY_MAX_CONTEXT_ITEMS,
+        max_memory_chars=settings.MEMORY_MAX_CONTEXT_CHARS,
     )
 
 

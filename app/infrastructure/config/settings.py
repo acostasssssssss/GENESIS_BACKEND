@@ -69,6 +69,8 @@ class Settings(BaseSettings):
     GITHUB_MAIN_BRANCH: str = "master"
     GITHUB_STAGING_BRANCH: str = "deployment"
     GIT_STRICT_MAIN_LOCK: bool = False
+    MEMORY_MAX_CONTEXT_ITEMS: int = 6
+    MEMORY_MAX_CONTEXT_CHARS: int = 1800
 
     model_config = SettingsConfigDict(
         env_file=".env",

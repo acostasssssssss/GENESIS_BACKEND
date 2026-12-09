@@ -125,6 +125,20 @@ Lote 13.2 — Acciones de escritura en GitHub MCP: Habilitar creación de ramas 
 
 Lote 13.3 — Herramientas de Git Local blindadas: Añadir comandos controlados dentro de dev_console para consultar estado, crear/cambiar de rama en tu PC, hacer commit y git push con protección de ramas críticas y confirmación por voz.s
 
+Fase 14, Lote 14.1: Voz con ElevenLabs + Fallback Automático (GENESIS_BACKEND)
+
+
+Lote 15.1 — Escenario Orbital 3D + Fix de doble audio:
+
+Lote 15.2 — Núcleo Esférico 3D Reactivo y Pulido Visual:
+
+Lote 15.3 — Limpieza y Reestructuración del HUD (Arriba y Abajo)
+
+Fase 15, Lote 15.6: Superposición Central Absoluta de las 4 Estaciones + Retiro del Compás (GENESIS_FRONTEND)
+
+Fase 16: Rediseño y mejora del módulo de Memoria, donde podemos intervenir tanto el motor en GENESIS_BACKEND como la tarjeta orbital MemoryStationPanel en GENESIS_FRONTEND:
+
+Fase 16, Lote 16.2: Motor de Memoria Selectiva por Relevancia y Prioridad (GENESIS_BACKEND)
 ------------------------------------------------------------------------------------------
 
 Esta segunda dirección se acerca mucho más a lo que describes: GÉNESIS como una presencia holográfica, no como un software tradicional.
