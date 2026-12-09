@@ -28,6 +28,16 @@ class Settings(BaseSettings):
     TTS_VOICE: str = "es-CO-SalomeNeural"
     TTS_RATE: str = "+0%"
     TTS_PITCH: str = "+0Hz"
+    TTS_PROVIDER: str = "edge"
+    TTS_FALLBACK_ENABLED: bool = True
+    ELEVENLABS_API_KEY: str = ""
+    ELEVENLABS_VOICE_ID: str = ""
+    ELEVENLABS_MODEL_ID: str = "eleven_flash_v2_5"
+    ELEVENLABS_OUTPUT_FORMAT: str = "mp3_44100_128"
+    ELEVENLABS_STABILITY: float = 0.5
+    ELEVENLABS_SIMILARITY_BOOST: float = 0.75
+    ELEVENLABS_STYLE: float = 0.0
+    ELEVENLABS_TIMEOUT_SECONDS: float = 15.0
     VOSK_MODEL_PATH: str = "models/vosk-model-small-es-0.42"
     WAKE_WORDS: str = "génesis,genesis,jenesis"
     TAVILY_API_KEY: str = ""

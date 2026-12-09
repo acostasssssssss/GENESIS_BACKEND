@@ -1,19 +1,62 @@
-# TAREA: AJUSTAR `PendingConfirmationStore` PARA QUE UN SOLO "SÍ" FUNCIONE SIEMPRE
-En `C:\Users\carlos\Desktop\404-API-PY\GENESIS\GENESIS_BACKEND` (manteniendo 0 imports externos en `app/domain/` y `app/application/`):
+# ROL Y CONTEXTO
+Actúa como un Arquitecto Backend Senior especialista en Python 3.12, FastAPI y Clean Architecture en:
+`C:\Users\carlos\Desktop\404-API-PY\GENESIS\GENESIS_BACKEND`
 
-Inspecciona `app/application/services/pending_confirmation.py` y `tests/test_pending_confirmation.py`.
+Ejecutaremos la **Fase 14 — Lote 14.1: Integración de ElevenLabs TTS con Fallback Automático al Proveedor Gratuito Existente**.
 
-1. **Aumentar TTL a 5 minutos:**
-   - Cambia el TTL por defecto de `PendingConfirmationStore` de `120` a `300` segundos.
+# REGLA ESTRICTA DE ALCANCE
+- **REGLA DE DEPENDENCIA ESTRICTA:** `app/domain/` y `app/application/` deben mantener **0 imports externos** (solo stdlib y módulos internos).
+- **NO** instales el SDK `elevenlabs` ni paquetes pip nuevos: usa `httpx` (ya presente en el proyecto) para consumir la API REST oficial de ElevenLabs.
+- **NO** toques `alembic/`, modelos ORM, `wake_word_adapter.py`, `cli_job_manager.py`, `dev_console_tools.py`, `git_local_tools.py`, `screen_vision_tools.py` ni `mcp/`.
+- Inspecciona primero cómo funciona actualmente `/voice/speak`:
+  - El router/endpoint de voz (`POST /voice/speak`)
+  - El puerto/servicio TTS existente y su adaptador actual (ej. Edge-TTS u otro)
+  - `app/infrastructure/config/settings.py`, `.env` y `.env.example`
+  - Contenedor de dependencias / wiring en `app/main.py` o `dependencies.py`
 
-2. **Normalización tolerante en `classify_pending_reply()`:**
-   - Antes de clasificar, normaliza a minúsculas, quita tildes/signos de puntuación y colapsa letras repetidas consecutivas (ej. `re.sub(r"(.)\1+", r"\1", text)`), de modo que `"Sii"`, `"Siiii"`, `"Daleee"`, `"Okkk"` se conviertan en `"si"`, `"dale"`, `"ok"`.
-   - Mantén el bloqueo estricto ante palabras de negación o modificación (`"no"`, `"cancela"`, `"espera"`, `"pero"`, `"mejor"`, `"cambia"`).
-   - Acepta tanto coincidencias exactas (`"si"`, `"ok"`, `"dale"`, `"claro"`, `"confirmo"`, `"procede"`, `"hazlo"`, `"adelante"`, `"listo"`, `"va"`, `"de acuerdo"`) como frases cortas (<= 6 palabras) que empiecen por `"si "` / `"dale "` / `"claro "` / `"confirmo "` / `"procede "` (ej. `"si creala"`, `"si hazlo"`, `"si dale porfa"`, `"sii creala"`).
-   - Registra un `logger.debug` indicando la clasificación obtenida (`confirm` / `cancel` / `other`) y si expiró por TTL, para poder auditarlo en consola.
+# TAREAS A IMPLEMENTAR
 
-3. **Tests Unitarios (`tests/test_pending_confirmation.py`):**
-   - Agrega casos para `"Sii"`, `"Siiii"`, `"SI creala"`, `"daleee"`, `"okkk"` → `confirm`.
-   - Verifica que `"si, pero mejor en otra rama"` y `"no, cancela"` sigan siendo rechazados (`other` y `cancel`).
-   - Verifica el nuevo TTL de `300` segundos.
-   - Ejecuta el chequeo AST y toda la suite de tests confirmando que pasan.
+1. **Variables de configuración (`settings.py`, `.env`, `.env.example`):**
+   - Agrega (sin hardcodear claves):
+     - `TTS_PROVIDER`: `"edge"` (o el nombre actual por defecto en `.env.example`) / soporta `"elevenlabs"` y el proveedor actual.
+     - `TTS_FALLBACK_ENABLED`: `true` por defecto.
+     - `ELEVENLABS_API_KEY`: `""` por defecto.
+     - `ELEVENLABS_VOICE_ID`: `""` por defecto (deja un comentario en `.env.example` indicando cómo copiar el Voice ID desde ElevenLabs).
+     - `ELEVENLABS_MODEL_ID`: `"eleven_flash_v2_5"` por defecto.
+     - `ELEVENLABS_OUTPUT_FORMAT`: `"mp3_44100_128"` por defecto.
+     - `ELEVENLABS_STABILITY`: `0.5` por defecto.
+     - `ELEVENLABS_SIMILARITY_BOOST`: `0.75` por defecto.
+     - `ELEVENLABS_STYLE`: `0.0` por defecto.
+     - `ELEVENLABS_TIMEOUT_SECONDS`: `15.0` por defecto.
+
+2. **Adaptador `ElevenLabsTTSAdapter` en `app/infrastructure/voice/` (o carpeta TTS existente):**
+   - Implementa la misma interfaz/puerto que el adaptador TTS actual para mantener compatibilidad total con `POST /voice/speak` (devolviendo bytes `audio/mpeg`).
+   - Endpoint: `POST https://api.elevenlabs.io/v1/text-to-speech/{voice_id}?output_format={output_format}`
+   - Headers:
+     - `xi-api-key`: `ELEVENLABS_API_KEY`
+     - `Content-Type`: `application/json`
+     - `Accept`: `audio/mpeg`
+   - Payload JSON:
+     - `text`: texto limpiado (elimina marcas Markdown simples como `**`, `__`, `` ` ``, `#` y espacios redundantes para ahorrar créditos y mejorar la dicción).
+     - `model_id`: `ELEVENLABS_MODEL_ID`
+     - `voice_settings`: `{"stability": ..., "similarity_boost": ..., "style": ...}`
+   - Manejo de errores limpio: si falta `ELEVENLABS_API_KEY` o `ELEVENLABS_VOICE_ID`, o si ElevenLabs responde `401`, `402`, `429`, `5xx` o timeout, lanza una excepción controlada interna y registra un `WARNING` claro (sin exponer la API key en logs).
+
+3. **Adaptador/Orquestador con Fallback Automático (Híbrido Open Source):**
+   - Crea un wrapper limpio en infraestructura (ej. `FallbackTTSAdapter`) o configura la inyección de dependencias de modo que:
+     - Si `TTS_PROVIDER == "elevenlabs"`: intenta sintetizar primero con `ElevenLabsTTSAdapter`.
+     - Si falla (sin clave, cuota agotada `401`/`402`/`429`, error de red o timeout) y `TTS_FALLBACK_ENABLED=true`: hace fallback transparente al adaptador TTS gratuito existente, registra un `WARNING` indicando el motivo y devuelve el audio normalmente sin romper el frontend.
+     - Si `TTS_PROVIDER` es el proveedor gratuito actual: usa directamente ese proveedor sin llamar a ElevenLabs.
+   - Mantén exactamente el mismo contrato HTTP de `POST /voice/speak` (`Content-Type: audio/mpeg` o el que espere el HUD actual) para no requerir cambios en el frontend.
+
+4. **Tests Unitarios (`tests/test_elevenlabs_tts.py`):**
+   - Sin red ni API key real (mockeando `httpx.AsyncClient` / `httpx.Client`):
+     - Verifica que `ElevenLabsTTSAdapter` envía `xi-api-key`, `model_id="eleven_flash_v2_5"`, `voice_settings` y texto limpio (sin `**` ni backticks) a la URL correcta y devuelve los bytes MP3.
+     - Verifica que si ElevenLabs devuelve `401` o `429` (cuota agotada) o timeout y `TTS_FALLBACK_ENABLED=true`, el wrapper cae automáticamente al adaptador TTS gratuito y devuelve audio válido.
+     - Verifica que si `ELEVENLABS_API_KEY` está vacía con `TTS_PROVIDER="elevenlabs"`, degrada limpiamente al fallback sin crashear.
+     - Verifica que si `TTS_PROVIDER` es el proveedor gratuito, nunca invoca a ElevenLabs.
+
+# VERIFICACIÓN OBLIGATORIA
+1. Ejecuta el chequeo AST confirmando **0 imports prohibidos** en `app/domain/` y `app/application/`.
+2. Ejecuta toda la suite de tests en el `venv` y confirma que todos pasan.
+3. Entrégame un reporte breve con los archivos creados/modificados y el total de tests pasando.

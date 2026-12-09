@@ -27,7 +27,7 @@ from app.infrastructure.persistence.sqlalchemy.repositories import (
     SQLAlchemyMemoryRepository,
 )
 from app.infrastructure.skills import default_skill_registry
-from app.infrastructure.tts import edge_tts_adapter
+from app.infrastructure.tts import hybrid_tts_adapter
 
 logger = logging.getLogger("GENESIS.llm")
 _last_logged_llm_summary: str | None = None
@@ -150,7 +150,7 @@ def get_session_history_use_case(
 
 
 def get_tts_provider() -> TTSProviderPort:
-    return edge_tts_adapter
+    return hybrid_tts_adapter
 
 
 def get_synthesize_speech_use_case(
