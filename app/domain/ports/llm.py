@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.domain.entities.events import EventCallback
+from app.domain.entities.rate_limit import LlmRateLimitInfo
 from app.domain.ports.skills import SkillDefinition
 
 ToolExecutor = Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]]
@@ -21,6 +22,7 @@ class LLMReply:
     text: str
     model: str
     tools_used: list[ToolExecutionTrace] = field(default_factory=list)
+    rate_limit: LlmRateLimitInfo | None = None
 
 
 class LLMProviderPort(ABC):

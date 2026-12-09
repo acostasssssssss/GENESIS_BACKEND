@@ -856,16 +856,20 @@ class ProcessChatUseCase:
                 except Exception as exc:
                     logger.debug("Auto-memoria omitida por error: %s", exc)
 
+        reply_event_data: dict[str, Any] = {
+            "reply": llm_reply.text,
+            "model": llm_reply.model,
+            "tools_used": tools_used,
+        }
+        if llm_reply.rate_limit is not None:
+            reply_event_data["rate_limit"] = llm_reply.rate_limit.to_dict()
+
         await emit(
             AgentEvent(
                 event="reply",
                 status=AgentStatus.SPEAKING,
                 session_id=session.id,
-                data={
-                    "reply": llm_reply.text,
-                    "model": llm_reply.model,
-                    "tools_used": tools_used,
-                },
+                data=reply_event_data,
             )
         )
         await emit(
@@ -881,6 +885,7 @@ class ProcessChatUseCase:
             model=llm_reply.model,
             session_id=session.id,
             tools_used=tools_used,
+            rate_limit=llm_reply.rate_limit,
         )
 
     async def resolve_confirmation(

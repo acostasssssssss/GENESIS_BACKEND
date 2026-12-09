@@ -1,49 +1,137 @@
 # ROL Y CONTEXTO
-Actúa como un Arquitecto Backend Senior especialista en Python, FastAPI, MCP y Clean Architecture en:
+Actúa como un Arquitecto Backend Senior especialista en Python, FastAPI, WebSockets y Clean Architecture estricta en:
 `C:\Users\carlos\Desktop\404-API-PY\GENESIS\GENESIS_BACKEND`
 
-En un turno de Gmail, `SkillRouter` activó `22/44 tools [core, web_search, dev_console, gmail]`, provocando payloads de `~3,500–4,400` tokens por paso y agotando el límite de `8,000 TPM` de `openai/gpt-oss-120b` y `openai/gpt-oss-20b` en 4 segundos (`HTTP 429`).
+Ejecutaremos la **Fase 17 — Lote 17.1: Captura y Exposición en Tiempo Real de Cuota TPM de Groq** a partir de los encabezados HTTP que Groq ya devuelve en cada respuesta (0 peticiones adicionales, 0 consumo extra de tokens).
 
-Necesito optimizar el consumo de tokens en turnos con herramientas MCP sin romper Clean Architecture ni perder funcionalidad multi-cuenta.
-
-# REGLAS ESTRICTAS
-- **Pureza Clean Architecture (AST):** `app/domain/` y `app/application/` NO deben importar nada de `app/infrastructure/` ni librerías externas.
-- **NO** toques nada dentro de `secrets/` ni desactives `gmail_personal` o `gmail_easymoney` en `mcp_servers.json`.
+# REGLAS ESTRICTAS DE ARQUITECTURA
+- **Pureza Clean Architecture (AST):** `app/domain/` y `app/application/` **NO** deben importar absolutamente nada de `app/infrastructure/`, `app/presentation/`, `fastapi`, `httpx` ni librerías externas.
+- **Compatibilidad retroactiva:** No rompas el contrato actual del WebSocket `/ws/chat` ni del endpoint HTTP de chat; el nuevo campo `rate_limit` debe ser opcional (`Optional[...] = None`).
 - Inspecciona primero:
-  - `app/application/services/skill_router.py`
-  - `app/application/use_cases/process_chat.py`
   - `app/infrastructure/llm/openai_compatible_adapter.py`
-  - `app/infrastructure/config/settings.py` y `.env.example`
+  - `app/domain/entities/` (respuesta LLM / chat)
+  - `app/application/use_cases/process_chat.py`
+  - `app/presentation/api/routers/` (router de WebSocket `/ws/chat` y de chat/status)
 
 # TAREAS A IMPLEMENTAR
 
-## 1. Dieta Estricta en `SkillRouter` (`skill_router.py`)
-- Cuando el turno tenga intención de **correo (`gmail`)**:
-  - **NO** incluyas `web_search` ni `dev_console` a menos que el mensaje del usuario pida explícitamente buscar en internet o abrir/ejecutar consola/comandos locales.
-  - Reduce `core` al mínimo indispensable durante turnos de correo (evita inyectar tools de sistema/PC que no se usan para leer o responder correos).
-- **Enrutamiento por cuenta de Gmail (ahorro directo de 6 tools por llamada):**
-  - Si el mensaje menciona explícitamente `easymoney` / `secundario` / `prueba` (sin mencionar `personal` ni "ambas"/"dos cuentas"), inyecta **solo** las tools de `mcp_gmail_easymoney_*`.
-  - Si el mensaje menciona explícitamente `personal` / `principal` (o pide revisar correos sin mencionar `easymoney` ni "ambas"/"dos cuentas"), inyecta **solo** las tools de `mcp_gmail_personal_*` (cuenta por defecto).
-  - Si pide explícitamente comparar/revisar **ambas cuentas** (ej. *"dos cuentas"*, *"ambas"*, *"personal y easymoney"*), inyecta ambas (`12` tools).
-- **Meta:** En una consulta normal de correo, `SkillRouter` debe bajar de `22` tools a **`6–9` tools activas**.
+## 1. Modelo de Dominio de Cuota LLM (`app/domain/`)
+- Define un dataclass/objeto de valor puro `LlmRateLimitInfo` (sin dependencias externas) con los campos:
+  - `provider: str` (ej. `"groq"`)
+  - `model: str` (el modelo exacto que respondió, ej. `"openai/gpt-oss-120b"` o `"openai/gpt-oss-20b"`)
+  - `limit_tokens: Optional[int] = None`
+  - `remaining_tokens: Optional[int] = None`
+  - `reset_tokens_seconds: Optional[float] = None`
+  - `limit_requests: Optional[int] = None`
+  - `remaining_requests: Optional[int] = None`
+  - `captured_at: str` (timestamp ISO UTC)
+- Añade `rate_limit: Optional[LlmRateLimitInfo] = None` a la entidad de respuesta del LLM y a la respuesta final de `ProcessChatUseCase`.
 
-## 2. Compactación de Salidas de Tools de Gmail (`process_chat.py`)
-- Antes de agregar el resultado de cualquier tool `mcp_gmail_*` al historial de mensajes enviado de vuelta al LLM:
-  - Compacta espacios/saltos de línea repetidos y recorta salidas excesivamente largas a un máximo configurable (ej. `MAX_GMAIL_TOOL_OUTPUT_CHARS = 2200`, con aviso `[...contenido truncado...]`).
-  - Evita que un correo con HTML o firmas largas infle el paso 2 y paso 3 del bucle en miles de tokens.
+## 2. Captura de Headers HTTP en el Adaptador de Groq (`openai_compatible_adapter.py`)
+- Crea una función auxiliar pura `_parse_groq_duration_seconds(raw: Optional[str]) -> Optional[float]` que convierta los formatos reales que devuelve Groq a segundos (`float`), soportando:
+  - `"26.384s"` -> `26.384`
+  - `"500ms"` -> `0.5`
+  - `"1m26.4s"` -> `86.4`
+  - `"2m52.8s"` -> `172.8`
+  - `"1h2m3s"` -> `3723.0`
+  - Números simples (ej. header `retry-after: "28"`) -> `28.0`
+- En cada respuesta recibida desde Groq (tanto `200 OK` como `429 Too Many Requests`), extrae de `response.headers` (case-insensitive):
+  - `x-ratelimit-limit-tokens`
+  - `x-ratelimit-remaining-tokens`
+  - `x-ratelimit-reset-tokens` (o `retry-after` como fallback si es 429)
+  - `x-ratelimit-limit-requests`
+  - `x-ratelimit-remaining-requests`
+- Adjunta `LlmRateLimitInfo` al resultado devuelto por el adaptador. En `process_chat.py`, conserva siempre la **última** lectura `rate_limit` capturada durante el turno (incluyendo cuando el turno hace múltiples pasos de tools o cambia a un modelo de respaldo) para reflejar el saldo real al terminar la respuesta.
 
-## 3. Compactación de Descripciones de Esquemas y Límite de Pasos (`process_chat.py`)
-- Verifica que en `process_chat.py` el historial reciente de conversación que se envía junto con tools esté acotado (para no arrastrar resultados viejos de tools de turnos anteriores dentro del contexto).
-- Si se alcanza el último paso permitido del bucle de herramientas, haz la llamada de síntesis final **sin el parámetro `tools`** (ahorrando todos los tokens de los esquemas JSON en el cierre de la respuesta).
+## 3. Envío por WebSocket `/ws/chat` y Respuesta HTTP (`presentation`)
+- Incluye el objeto serializado `rate_limit` (cuando no sea `None`) en el payload JSON final de `/ws/chat` y en el esquema de respuesta de chat.
+- Si todos los modelos fallan por `HTTP 429`, envía también el último `rate_limit` conocido (con `remaining_tokens` y `reset_tokens_seconds`) en el evento de error o mediante un evento dedicado `{"type": "rate_limit", "rate_limit": {...}}` para que el HUD muestre exactamente cuántos segundos faltan para la recarga.
 
-## 4. Reforzar la Cadena de Fallback en Groq (`openai_compatible_adapter.py` / `settings.py`)
-- Revisa la cadena de modelos de respaldo configurada para Groq (`GROQ_FALLBACK_MODELS` o equivalente).
-- Permite configurar un tercer modelo de respaldo ligero en Groq (por ejemplo `llama-3.3-70b-versatile` o `llama-3.1-8b-instant`, que suelen manejar cuotas de TPM independientes por modelo) para que, si `gpt-oss-120b` y `gpt-oss-20b` coinciden en HTTP 429, el turno pueda completarse sin fallar.
+## 4. Tests Unitarios y Verificación AST
+- Crea `tests/test_groq_rate_limit.py` verificando:
+  1. Parseo exacto de duraciones (`"26.384s"`, `"1m26.4s"`, `"500ms"`, `"28"`, `None`, valores inválidos).
+  2. Extracción correcta de headers `x-ratelimit-*` en respuestas `200` y `429` del adaptador.
+  3. Propagación del último `rate_limit` al final de un turno en `ProcessChatUseCase`.
+- Ejecuta el verificador AST de Clean Architecture (confirmando **0 violaciones**) y la suite completa (`python -m unittest discover -s tests`).
+- Entrégame un reporte breve con los archivos modificados, el formato exacto del JSON `rate_limit` que recibirá el frontend y el resultado de los tests.
 
-## 5. Tests y Verificación
-- Añade o actualiza tests en `tests/test_multi_gmail_mcp.py` verificando:
-  1. Que una consulta típica de correo (*"revisa mis últimos 3 correos"*) NO activa `web_search` ni `dev_console` y activa únicamente `mcp_gmail_personal_*`.
-  2. Que mencionar *"easymoney"* activa únicamente `mcp_gmail_easymoney_*`, y mencionar *"ambas cuentas"* activa ambas.
-  3. Que las salidas largas de tools de Gmail se truncan correctamente al presupuesto configurado.
-- Ejecuta el verificador AST de Clean Architecture (**0 violaciones**) y la suite completa (`python -m unittest discover -s tests`).
-- Entrégame un reporte breve con los archivos modificados, cuántas tools quedan activas en un turno de Gmail y el resultado de los tests.
+
+# ROL Y CONTEXTO
+Actúa como un Arquitecto Frontend Senior especialista en React 19, TypeScript, Vite 8 y Tailwind CSS v4 en:
+`C:\Users\carlos\Desktop\404-API-PY\GENESIS\GENESIS_FRONTEND`
+
+Ejecutaremos la **Fase 17 — Lote 17.2: Monitor Visual de Cuota TPM de Groq (Micro-Indicador en Header + Detalle en `SISTEMA ACTIVO`)**, diseñado para notarse de un vistazo sin saturar la cabina holográfica 3D.
+
+# REGLAS ESTRICTAS DE DISEÑO Y RENDIMIENTO
+- **NO** instales paquetes npm nuevos ni agregues polling HTTP al servidor.
+- **Cuenta regresiva 100% local:** Cuando `reset_tokens_seconds > 0`, usa un intervalo ligero de `1000ms` (solo activo mientras queden segundos pendientes) que descuente el tiempo restante y, al llegar a `0`, marque visualmente la cuota como recargada (`limit_tokens / limit_tokens`, estado `LISTO`).
+- **NO** rompas el carrusel orbital 360°, la estación de Memoria 3D ni el deduplicador de `/voice/speak`.
+- Inspecciona primero:
+  - El hook/cliente WebSocket de chat (`src/application/hooks/` y `src/infrastructure/`)
+  - `src/presentation/pages/GenesisHudPage.tsx` (barra superior)
+  - `src/presentation/components/hud/TelemetryPanel.tsx` (o el panel correspondiente a `SISTEMA ACTIVO`)
+
+# TAREAS A IMPLEMENTAR
+
+## 1. Estado Reactivo y Hook de Cuota TPM (`useGroqRateLimit` o integrado en el hook de chat)
+- Tipa la interfaz `LlmRateLimitInfo`:
+  ```ts
+  export interface LlmRateLimitInfo {
+    provider: string;
+    model: string;
+    limit_tokens?: number | null;
+    remaining_tokens?: number | null;
+    reset_tokens_seconds?: number | null;
+    limit_requests?: number | null;
+    remaining_requests?: number | null;
+    captured_at: string;
+  }
+
+Escucha rate_limit tanto en la respuesta normal de /ws/chat como en eventos type === 'rate_limit' o errores 429 que incluyan rate_limit.
+
+Calcula valores derivados limpios:
+
+percent: porcentaje disponible (0–100) basado en remaining_tokens / limit_tokens.
+
+secondsLeft: cuenta regresiva entera en segundos desde reset_tokens_seconds usando captured_at para precisión real.
+
+isRecharged: true cuando secondsLeft === 0 tras haber recibido una lectura previa (muestra el cupo recuperado a 100% en estado LISTO).
+
+status:
+
+'ok' (cian): percent > 45 o isRecharged
+
+'warn' (ámbar): 20 <= percent <= 45
+
+'critical' (rojo): percent < 20
+
+2. Micro-Indicador Discreto en la Barra Superior (GenesisHudPage.tsx)
+Ubícalo en el extremo izquierdo del header junto a ONLINE | GÉNESIS v0.1.0 (separado por un divisor vertical sutil |), ocupando el mínimo espacio posible para no competir con el reloj central ni saturar el HUD.
+
+Comportamiento visual:
+
+Antes del primer mensaje (sin datos aún): no se muestra o muestra un discreto TPM --.
+
+Estado normal (ok, >45%): Pastilla minimalista translúcida con punto/micro-barra cian (w-10 h-1) y texto compacto TPM 74% (si está recargado: TPM 100%).
+
+Estado precaución (warn, 20%–45%): Tono ámbar sutil + cuenta regresiva compacta: TPM 32% · 18s.
+
+Estado límite (critical, <20%): Tono rojo suave con pulso discreto y tiempo exacto de espera: TPM 8% · 26s (para que el usuario sepa al instante cuántos segundos esperar antes del siguiente comando).
+
+Interacción opcional: Tooltip nativo (title) con el detalle exacto (openai/gpt-oss-120b · 4,482 / 8,000 TPM · recarga en 26s) y clic que gira suavemente el carrusel hacia la estación system (SISTEMA ACTIVO).
+
+3. Sección CUOTA GROQ (TPM) en SISTEMA ACTIVO (TelemetryPanel.tsx)
+Añade un bloque compacto dentro de la tarjeta SISTEMA ACTIVO manteniendo exactamente la estética holográfica actual:
+
+Encabezado: CUOTA GROQ (TPM) a la izquierda + nombre corto del modelo activo a la derecha (ej. gpt-oss-120b).
+
+Barra de progreso horizontal con color dinámico según status (cian / ámbar / rojo).
+
+Pie compacto en una sola línea: 4,482 / 8,000 a la izquierda y Recarga en 26s (o Cupo listo en cian cuando llega a 0s) a la derecha.
+
+Si todavía no se ha hecho ninguna petición al LLM en la sesión, muestra En espera de actividad sin romper el layout.
+
+VERIFICACIÓN OBLIGATORIA
+Ejecuta npx tsc --noEmit y npm run build en GENESIS_FRONTEND y confirma 0 errores.
+
+Entrégame un reporte breve con los archivos creados/modificados y el resultado del build.

@@ -1,3 +1,6 @@
+from typing import Any
+
+
 class DomainError(Exception):
     """Error base de dominio en GÉNESIS."""
 
@@ -12,6 +15,10 @@ class LLMConfigurationError(DomainError):
 
 class LLMProviderError(DomainError):
     """Se lanza cuando falla la comunicación con el proveedor de LLM."""
+
+    def __init__(self, message: str = "", *, rate_limit: Any = None) -> None:
+        super().__init__(message)
+        self.rate_limit = rate_limit
 
 
 class TTSProviderError(DomainError):

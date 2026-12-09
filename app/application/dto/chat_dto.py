@@ -1,6 +1,7 @@
 from dataclasses import dataclass, field
 
 from app.domain.entities.conversation import MessageEntity
+from app.domain.entities.rate_limit import LlmRateLimitInfo
 
 
 @dataclass(frozen=True)
@@ -16,6 +17,7 @@ class ProcessChatOutput:
     model: str
     session_id: str
     tools_used: list[str] = field(default_factory=list)
+    rate_limit: LlmRateLimitInfo | None = None
 
 
 @dataclass(frozen=True)

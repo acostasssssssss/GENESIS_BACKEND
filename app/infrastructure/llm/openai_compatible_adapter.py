@@ -7,6 +7,7 @@ from typing import Any
 import httpx
 
 from app.domain.entities.events import AgentEvent, AgentStatus, EventCallback
+from app.domain.entities.rate_limit import LlmRateLimitInfo
 from app.domain.exceptions import LLMConfigurationError, LLMProviderError
 from app.domain.ports.llm import (
     LLMProviderPort,
@@ -26,15 +27,107 @@ AUTH_HTTP_STATUS = {401, 403}
 MAX_RETRY_AFTER_WAIT_SECONDS = 10.0
 
 
-def _parse_retry_after_seconds(headers: httpx.Headers) -> float | None:
-    raw = headers.get("retry-after")
-    if not raw:
+_GROQ_DURATION_TOKEN_RE = re.compile(
+    r"(\d+(?:\.\d+)?)\s*(ms|h|m|s)",
+    re.IGNORECASE,
+)
+
+
+def _parse_groq_duration_seconds(raw: str | None) -> float | None:
+    """Convierte duraciones de headers de Groq ('26.384s', '500ms', '1m26.4s', '1h2m3s', '28') a segundos."""
+    if raw is None:
+        return None
+    cleaned = str(raw).strip()
+    if not cleaned:
+        return None
+
+    # Número simple (ej. retry-after: "28" o "12.5")
+    try:
+        numeric = float(cleaned)
+        return round(numeric, 4) if numeric >= 0 else None
+    except ValueError:
+        pass
+
+    matches = list(_GROQ_DURATION_TOKEN_RE.finditer(cleaned))
+    if not matches:
+        return None
+
+    # Asegurar que toda la cadena sea únicamente tokens válidos de duración
+    consumed = "".join(m.group(0) for m in matches)
+    if re.sub(r"\s+", "", consumed).lower() != re.sub(r"\s+", "", cleaned).lower():
+        return None
+
+    total_seconds = 0.0
+    for match in matches:
+        val = float(match.group(1))
+        unit = match.group(2).lower()
+        if unit == "h":
+            total_seconds += val * 3600.0
+        elif unit == "m":
+            total_seconds += val * 60.0
+        elif unit == "s":
+            total_seconds += val
+        elif unit == "ms":
+            total_seconds += val / 1000.0
+
+    return round(total_seconds, 4) if total_seconds >= 0 else None
+
+
+def _parse_optional_int(raw: str | None) -> int | None:
+    if raw is None:
+        return None
+    cleaned = str(raw).strip()
+    if not cleaned:
         return None
     try:
-        value = float(raw.strip())
+        return int(cleaned)
     except ValueError:
+        try:
+            return int(float(cleaned))
+        except ValueError:
+            return None
+
+
+def _extract_rate_limit_info(
+    headers: httpx.Headers | dict[str, Any] | None,
+    provider: str,
+    model: str,
+) -> LlmRateLimitInfo | None:
+    if not headers:
         return None
-    return value if value >= 0 else None
+    lower_map = {str(k).lower(): str(v) for k, v in headers.items()}
+
+    limit_tokens = _parse_optional_int(lower_map.get("x-ratelimit-limit-tokens"))
+    remaining_tokens = _parse_optional_int(lower_map.get("x-ratelimit-remaining-tokens"))
+    reset_tokens = _parse_groq_duration_seconds(lower_map.get("x-ratelimit-reset-tokens"))
+    if reset_tokens is None:
+        reset_tokens = _parse_groq_duration_seconds(lower_map.get("retry-after"))
+    limit_requests = _parse_optional_int(lower_map.get("x-ratelimit-limit-requests"))
+    remaining_requests = _parse_optional_int(lower_map.get("x-ratelimit-remaining-requests"))
+
+    if (
+        limit_tokens is None
+        and remaining_tokens is None
+        and reset_tokens is None
+        and limit_requests is None
+        and remaining_requests is None
+    ):
+        return None
+
+    return LlmRateLimitInfo(
+        provider=provider,
+        model=model,
+        limit_tokens=limit_tokens,
+        remaining_tokens=remaining_tokens,
+        reset_tokens_seconds=reset_tokens,
+        limit_requests=limit_requests,
+        remaining_requests=remaining_requests,
+    )
+
+
+def _parse_retry_after_seconds(headers: httpx.Headers) -> float | None:
+    raw = headers.get("retry-after")
+    return _parse_groq_duration_seconds(raw)
 
 
 def strip_thinking_blocks(text: str) -> str:
@@ -168,7 +261,7 @@ class OpenAICompatibleLLMAdapter(LLMProviderPort):
         openai_tools: list[dict[str, Any]] | None,
         candidates: list[str],
         exhausted_models: set[str] | None = None,
-    ) -> tuple[dict[str, Any], str]:
+    ) -> tuple[dict[str, Any], str, LlmRateLimitInfo | None]:
         if not candidates:
             raise LLMProviderError(
                 "Groq alcanzó temporalmente el límite por minuto. "
@@ -184,6 +277,7 @@ class OpenAICompatibleLLMAdapter(LLMProviderPort):
         }
 
         last_exc: Exception | None = None
+        last_rate_limit: LlmRateLimitInfo | None = None
         saw_rate_limit = False
         for idx, model_id in enumerate(candidates):
             body: dict[str, Any] = {
@@ -197,6 +291,13 @@ class OpenAICompatibleLLMAdapter(LLMProviderPort):
             try:
                 response = await client.post(url, headers=headers, json=body)
                 status_code = response.status_code
+                captured_rl = _extract_rate_limit_info(
+                    response.headers,
+                    provider=self._provider_name,
+                    model=model_id,
+                )
+                if captured_rl is not None:
+                    last_rate_limit = captured_rl
 
                 if status_code == 429:
                     retry_after = _parse_retry_after_seconds(response.headers)
@@ -216,6 +317,13 @@ class OpenAICompatibleLLMAdapter(LLMProviderPort):
                         await asyncio.sleep(wait_seconds)
                         response = await client.post(url, headers=headers, json=body)
                         status_code = response.status_code
+                        retry_rl = _extract_rate_limit_info(
+                            response.headers,
+                            provider=self._provider_name,
+                            model=model_id,
+                        )
+                        if retry_rl is not None:
+                            last_rate_limit = retry_rl
 
                 if status_code in AUTH_HTTP_STATUS:
                     logger.error(
@@ -235,7 +343,8 @@ class OpenAICompatibleLLMAdapter(LLMProviderPort):
                     if exhausted_models is not None and status_code in EXHAUSTING_HTTP_STATUS:
                         exhausted_models.add(model_id)
                     err = LLMProviderError(
-                        f"HTTP {status_code} en {self._provider_name} ({model_id})"
+                        f"HTTP {status_code} en {self._provider_name} ({model_id})",
+                        rate_limit=last_rate_limit,
                     )
                     last_exc = err
                     if has_next:
@@ -261,17 +370,30 @@ class OpenAICompatibleLLMAdapter(LLMProviderPort):
                     retry_body = {**body, "temperature": 0.0}
                     response = await client.post(url, headers=headers, json=retry_body)
                     status_code = response.status_code
+                    retry_rl = _extract_rate_limit_info(
+                        response.headers,
+                        provider=self._provider_name,
+                        model=model_id,
+                    )
+                    if retry_rl is not None:
+                        last_rate_limit = retry_rl
 
                     if status_code < 400:
                         data = response.json()
                         actual_model = str(data.get("model") or model_id)
-                        return data, actual_model
+                        final_rl = _extract_rate_limit_info(
+                            response.headers,
+                            provider=self._provider_name,
+                            model=actual_model,
+                        ) or last_rate_limit
+                        return data, actual_model, final_rl
 
                     if _is_tool_call_validation_error(status_code, response.text) or status_code in RETRYABLE_HTTP_STATUS:
                         if status_code == 429:
                             saw_rate_limit = True
                         last_exc = LLMProviderError(
-                            f"HTTP {status_code} en {self._provider_name} ({model_id}): {response.text[:180]}"
+                            f"HTTP {status_code} en {self._provider_name} ({model_id}): {response.text[:180]}",
+                            rate_limit=last_rate_limit,
                         )
                         if has_next:
                             next_model = candidates[idx + 1]
@@ -288,12 +410,18 @@ class OpenAICompatibleLLMAdapter(LLMProviderPort):
 
                 if status_code >= 400:
                     raise LLMProviderError(
-                        f"Error HTTP {status_code} desde {self._provider_name}: {response.text[:200]}"
+                        f"Error HTTP {status_code} desde {self._provider_name}: {response.text[:200]}",
+                        rate_limit=last_rate_limit,
                     )
 
                 data = response.json()
                 actual_model = str(data.get("model") or model_id)
-                return data, actual_model
+                final_rl = _extract_rate_limit_info(
+                    response.headers,
+                    provider=self._provider_name,
+                    model=actual_model,
+                ) or last_rate_limit
+                return data, actual_model, final_rl
 
             except LLMConfigurationError:
                 raise
@@ -326,10 +454,12 @@ class OpenAICompatibleLLMAdapter(LLMProviderPort):
         if saw_rate_limit and self._provider_name.lower() == "groq":
             raise LLMProviderError(
                 "Groq alcanzó temporalmente el límite por minuto. "
-                "Espera unos segundos e intenta de nuevo."
+                "Espera unos segundos e intenta de nuevo.",
+                rate_limit=last_rate_limit,
             ) from last_exc
         raise LLMProviderError(
-            f"No se pudo obtener respuesta de {self._provider_name} en este momento."
+            f"No se pudo obtener respuesta de {self._provider_name} en este momento.",
+            rate_limit=last_rate_limit,
         ) from last_exc
 
     async def generate_reply(
@@ -352,6 +482,7 @@ class OpenAICompatibleLLMAdapter(LLMProviderPort):
         active_model = candidates[0] if candidates else self._model
         exhausted_models: set[str] = set()
         traces: list[ToolExecutionTrace] = []
+        latest_rate_limit: LlmRateLimitInfo | None = None
 
         def _available_candidates() -> list[str]:
             ordered = [active_model] + [m for m in candidates if m != active_model]
@@ -367,7 +498,7 @@ class OpenAICompatibleLLMAdapter(LLMProviderPort):
                         )
                     )
 
-                data, used_model = await self._post_with_fallback(
+                data, used_model, step_rl = await self._post_with_fallback(
                     client=client,
                     openai_messages=openai_messages,
                     openai_tools=openai_tools,
@@ -375,11 +506,14 @@ class OpenAICompatibleLLMAdapter(LLMProviderPort):
                     exhausted_models=exhausted_models,
                 )
                 active_model = used_model
+                if step_rl is not None:
+                    latest_rate_limit = step_rl
 
                 choices = data.get("choices") or []
                 if not choices:
                     raise LLMProviderError(
-                        f"{self._provider_name} devolvió una respuesta sin opciones."
+                        f"{self._provider_name} devolvió una respuesta sin opciones.",
+                        rate_limit=latest_rate_limit,
                     )
 
                 assistant_msg = choices[0].get("message") or {}
@@ -390,12 +524,14 @@ class OpenAICompatibleLLMAdapter(LLMProviderPort):
                     text = strip_thinking_blocks(raw_text)
                     if not text:
                         raise LLMProviderError(
-                            f"{self._provider_name} devolvió una respuesta vacía."
+                            f"{self._provider_name} devolvió una respuesta vacía.",
+                            rate_limit=latest_rate_limit,
                         )
                     return LLMReply(
                         text=text,
                         model=active_model,
                         tools_used=traces,
+                        rate_limit=latest_rate_limit,
                     )
 
                 openai_messages.append(
@@ -457,7 +593,7 @@ class OpenAICompatibleLLMAdapter(LLMProviderPort):
                     ),
                 }
             )
-            final_data, used_model = await self._post_with_fallback(
+            final_data, used_model, final_rl = await self._post_with_fallback(
                 client=client,
                 openai_messages=openai_messages,
                 openai_tools=None,
@@ -465,6 +601,8 @@ class OpenAICompatibleLLMAdapter(LLMProviderPort):
                 exhausted_models=exhausted_models,
             )
             active_model = used_model
+            if final_rl is not None:
+                latest_rate_limit = final_rl
             final_choices = final_data.get("choices") or []
             final_msg = final_choices[0].get("message") if final_choices else {}
             final_text = strip_thinking_blocks(str((final_msg or {}).get("content") or ""))
@@ -478,4 +616,5 @@ class OpenAICompatibleLLMAdapter(LLMProviderPort):
                 text=final_text,
                 model=active_model,
                 tools_used=traces,
+                rate_limit=latest_rate_limit,
             )

@@ -145,6 +145,10 @@ Fase 16, Lote 16.3: Sincronización de Recuerdos Fijados (is_pinned) con el Back
 Fase 16 — Lote 16.4: Rediseño Responsivo y Pulido 3D del Inspector Satélite de Memoria y Corrección del Parser de Rutas
 
 Fase 16, Lote 16.5: Limpieza Condicional de Rutas y Área de Descripción Expandida (GENESIS_FRONTEND)
+
+Fase 17, Lote 17.1: Telemetría Real de Cuota TPM de Groq (GENESIS_BACKEND)
+
+Fase 17, Lote 17.2: Indicador Discreto de Cuota TPM en Header + Barra en SISTEMA ACTIVO (GENESIS_FRONTEND)
 ------------------------------------------------------------------------------------------
 
 

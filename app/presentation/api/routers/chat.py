@@ -15,6 +15,7 @@ from app.presentation.api.dependencies import (
 from app.presentation.api.schemas.chat import (
     ChatRequest,
     ChatResponse,
+    LlmRateLimitSchema,
     MessageItem,
     SessionHistoryResponse,
 )
@@ -52,6 +53,11 @@ async def chat_endpoint(
         model=output.model,
         session_id=output.session_id,
         tools_used=output.tools_used,
+        rate_limit=(
+            LlmRateLimitSchema.model_validate(output.rate_limit.to_dict())
+            if output.rate_limit is not None
+            else None
+        ),
     )
 
 

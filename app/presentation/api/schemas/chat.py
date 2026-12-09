@@ -23,11 +23,25 @@ class ChatRequest(BaseModel):
         return cleaned
 
 
+class LlmRateLimitSchema(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    provider: str
+    model: str
+    limit_tokens: int | None = None
+    remaining_tokens: int | None = None
+    reset_tokens_seconds: float | None = None
+    limit_requests: int | None = None
+    remaining_requests: int | None = None
+    captured_at: str
+
+
 class ChatResponse(BaseModel):
     reply: str
     model: str
     session_id: str
     tools_used: list[str] = Field(default_factory=list)
+    rate_limit: LlmRateLimitSchema | None = None
 
 
 class MessageItem(BaseModel):

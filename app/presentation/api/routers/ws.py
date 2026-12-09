@@ -8,6 +8,7 @@ from app.application.dto.chat_dto import ProcessChatInput
 from app.application.use_cases.process_chat import ProcessChatUseCase
 from app.domain.entities.events import AgentEvent, AgentStatus
 from app.domain.exceptions import LLMConfigurationError, LLMProviderError
+from app.infrastructure.config.settings import settings
 from app.infrastructure.confirmations import default_confirmation_store
 from app.infrastructure.persistence.sqlalchemy.database import get_session_factory
 from app.infrastructure.persistence.sqlalchemy.repositories import (
@@ -73,6 +74,8 @@ def _build_ws_use_case(db) -> ProcessChatUseCase:
         llm_provider=get_llm_provider(),
         skill_registry=default_skill_registry,
         confirmation_store=default_confirmation_store,
+        max_memory_items=settings.MEMORY_MAX_CONTEXT_ITEMS,
+        max_memory_chars=settings.MEMORY_MAX_CONTEXT_CHARS,
     )
 
 
@@ -186,13 +189,31 @@ async def websocket_chat(websocket: WebSocket) -> None:
                             on_event=on_event,
                         )
             except (LLMConfigurationError, LLMProviderError) as exc:
+                rate_limit_obj = getattr(exc, "rate_limit", None)
+                rate_limit_dict = (
+                    rate_limit_obj.to_dict()
+                    if rate_limit_obj is not None and hasattr(rate_limit_obj, "to_dict")
+                    else None
+                )
+                error_data: dict = {"detail": str(exc)}
+                if rate_limit_dict is not None:
+                    error_data["rate_limit"] = rate_limit_dict
+                    await _send_event(
+                        websocket,
+                        WsServerEvent(
+                            event="rate_limit",
+                            status=AgentStatus.ERROR.value,
+                            session_id=client_msg.session_id,
+                            data={"rate_limit": rate_limit_dict},
+                        ),
+                    )
                 await _send_event(
                     websocket,
                     WsServerEvent(
                         event="error",
                         status=AgentStatus.ERROR.value,
                         session_id=client_msg.session_id,
-                        data={"detail": str(exc)},
+                        data=error_data,
                     ),
                 )
                 await _send_event(
