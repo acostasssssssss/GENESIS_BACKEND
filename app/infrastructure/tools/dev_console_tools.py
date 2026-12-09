@@ -455,6 +455,41 @@ class DevRegisterProjectSkill(BaseSkillPort):
             return {"error": f"La ruta del proyecto no existe o no es una carpeta: {project_path}"}
 
         key = f"proyecto_{_slugify(name)}"
+        target_norm = (
+            str(project_path).lower() if sys.platform == "win32" else str(project_path)
+        )
+        existing_facts = await context.memory_repo.list_facts(
+            category=PROJECT_MEMORY_CATEGORY,
+            limit=100,
+        )
+        for existing in existing_facts:
+            if existing.key == key:
+                continue
+            parsed = _parse_project_memory_content(existing.key, existing.content)
+            existing_raw_path = parsed.get("path", "").strip()
+            if not existing_raw_path:
+                continue
+            try:
+                existing_resolved = str(Path(existing_raw_path).expanduser().resolve())
+            except OSError:
+                existing_resolved = existing_raw_path
+            existing_norm = (
+                existing_resolved.lower()
+                if sys.platform == "win32"
+                else existing_resolved
+            )
+            if existing_norm == target_norm:
+                existing_alias = parsed.get("name") or existing.key
+                return {
+                    "error": (
+                        f"La ruta '{project_path}' ya pertenece al proyecto '{existing_alias}'. "
+                        f"No se puede registrar la misma carpeta bajo otro alias ('{name}'). "
+                        "Pídele al usuario la ruta exacta del proyecto."
+                    ),
+                    "conflicting_alias": existing_alias,
+                    "path": str(project_path),
+                }
+
         content = _format_project_memory_content(
             name=name,
             path=str(project_path),

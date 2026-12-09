@@ -7,6 +7,12 @@ from typing import Any
 import unicodedata
 
 from app.application.dto.chat_dto import ProcessChatInput, ProcessChatOutput
+from app.application.services.pending_confirmation import (
+    PendingAction,
+    PendingConfirmationStore,
+    classify_pending_reply,
+    default_pending_confirmation_store,
+)
 from app.application.services.skill_router import select_tools_with_groups
 from app.domain.entities.confirmation import PendingConfirmation
 from app.domain.entities.events import AgentEvent, AgentStatus, EventCallback
@@ -382,6 +388,45 @@ def _build_confirmation_metadata(
     return "Confirmar acción", f"Ejecutar {tool_name}."
 
 
+def _format_deterministic_tool_reply(
+    action: PendingAction,
+    result: Any,
+) -> str:
+    """Construye una respuesta hablada, veraz y directa basada en el resultado real de la tool."""
+    if not isinstance(result, dict):
+        return f"Ejecuté la acción solicitada y el resultado fue: {result}"
+
+    if result.get("error") or result.get("executed") is False:
+        err_msg = str(result.get("error") or result.get("message") or "error desconocido").strip()
+        return f"No se pudo completar la acción: {err_msg}"
+
+    if result.get("status") == "noop":
+        return str(result.get("message") or "No había cambios pendientes para aplicar.")
+
+    if action.tool_name == "dev_git_execute":
+        git_action = str(result.get("action") or action.arguments.get("action") or "").strip()
+        project = str(result.get("project") or action.arguments.get("project") or "el proyecto").strip()
+        verified_branch = str(result.get("verified_branch") or result.get("branch") or "").strip()
+        if git_action == "create_branch" and verified_branch:
+            base_br = str(result.get("base_branch") or "").strip()
+            base_note = f" desde {base_br}" if base_br else ""
+            return f"Listo, creé y verifiqué la rama local {verified_branch}{base_note} en {project}."
+        if git_action == "checkout" and verified_branch:
+            return f"Listo, cambié a la rama local {verified_branch} en {project} y quedó verificada."
+        if git_action == "commit":
+            return f"Listo, guardé el commit en la rama {verified_branch or 'actual'} de {project}."
+        if git_action == "push":
+            return f"Listo, subí los cambios de la rama {verified_branch or 'actual'} en {project} al remoto."
+        if git_action == "pull":
+            return f"Listo, actualicé la rama {verified_branch or 'actual'} en {project}."
+
+    output = str(result.get("output") or "").strip()
+    if output:
+        short_out = output[:220].replace("\n", " ").strip()
+        return f"Listo, confirmé y ejecuté {action.summary}. Resultado: {short_out}"
+    return f"Listo, confirmé y ejecuté: {action.summary}."
+
+
 class ProcessChatUseCase:
     def __init__(
         self,
@@ -390,12 +435,18 @@ class ProcessChatUseCase:
         llm_provider: LLMProviderPort,
         skill_registry: SkillRegistryPort,
         confirmation_store: ConfirmationStorePort | None = None,
+        pending_confirmation_store: PendingConfirmationStore | None = None,
     ) -> None:
         self._conversation_repo = conversation_repo
         self._memory_repo = memory_repo
         self._llm_provider = llm_provider
         self._skill_registry = skill_registry
         self._confirmation_store = confirmation_store
+        self._pending_confirmation_store = (
+            pending_confirmation_store
+            if pending_confirmation_store is not None
+            else default_pending_confirmation_store
+        )
 
     @staticmethod
     def _format_memory_context(facts: list[MemoryFactEntity]) -> str | None:
@@ -457,6 +508,120 @@ class ProcessChatUseCase:
                         channel=data.channel,
                         emit=emit,
                     )
+
+        pending_action = self._pending_confirmation_store.get(session.id)
+        if pending_action is not None:
+            reply_decision = classify_pending_reply(data.message)
+            if reply_decision == "cancel":
+                self._pending_confirmation_store.clear(session.id)
+                await self._conversation_repo.save_message(
+                    session_id=session.id,
+                    role="user",
+                    content=data.message,
+                )
+                cancel_reply = f"Entendido, cancelé la acción pendiente: {pending_action.summary}."
+                await self._conversation_repo.save_message(
+                    session_id=session.id,
+                    role="assistant",
+                    content=cancel_reply,
+                    model="deterministic-confirmation",
+                )
+                await emit(
+                    AgentEvent(
+                        event="reply",
+                        status=AgentStatus.SPEAKING,
+                        session_id=session.id,
+                        data={
+                            "reply": cancel_reply,
+                            "model": "deterministic-confirmation",
+                            "tools_used": [],
+                        },
+                    )
+                )
+                await emit(
+                    AgentEvent(
+                        event="status",
+                        status=AgentStatus.IDLE,
+                        session_id=session.id,
+                    )
+                )
+                return ProcessChatOutput(
+                    reply=cancel_reply,
+                    model="deterministic-confirmation",
+                    session_id=session.id,
+                    tools_used=[],
+                )
+            if reply_decision == "confirm":
+                self._pending_confirmation_store.pop(session.id)
+                await self._conversation_repo.save_message(
+                    session_id=session.id,
+                    role="user",
+                    content=data.message,
+                )
+                await emit(
+                    AgentEvent(
+                        event="status",
+                        status=AgentStatus.RUNNING_SKILL,
+                        session_id=session.id,
+                        data={"skill": pending_action.tool_name},
+                    )
+                )
+                skill_context_confirm = SkillContext(
+                    session_id=session.id,
+                    channel=data.channel,
+                    memory_repo=self._memory_repo,
+                )
+                result = await self._skill_registry.execute(
+                    pending_action.tool_name,
+                    skill_context_confirm,
+                    pending_action.arguments,
+                )
+                executed_flag = (
+                    bool(result.get("executed", not bool(result.get("error"))))
+                    if isinstance(result, dict)
+                    else True
+                )
+                logger.info(
+                    "Confirmación determinista ejecutada | tool=%s | args=%s | executed=%s | result=%s",
+                    pending_action.tool_name,
+                    pending_action.arguments,
+                    executed_flag,
+                    str(result)[:300],
+                )
+                reply_text = _format_deterministic_tool_reply(pending_action, result)
+                await self._conversation_repo.save_message(
+                    session_id=session.id,
+                    role="assistant",
+                    content=reply_text,
+                    model="deterministic-confirmation",
+                )
+                await emit(
+                    AgentEvent(
+                        event="reply",
+                        status=AgentStatus.SPEAKING,
+                        session_id=session.id,
+                        data={
+                            "reply": reply_text,
+                            "model": "deterministic-confirmation",
+                            "tools_used": [pending_action.tool_name],
+                        },
+                    )
+                )
+                await emit(
+                    AgentEvent(
+                        event="status",
+                        status=AgentStatus.IDLE,
+                        session_id=session.id,
+                    )
+                )
+                return ProcessChatOutput(
+                    reply=reply_text,
+                    model="deterministic-confirmation",
+                    session_id=session.id,
+                    tools_used=[pending_action.tool_name],
+                )
+            # Respuesta distinta o corrección de parámetros -> limpiar pendiente y seguir flujo normal
+            self._pending_confirmation_store.clear(session.id)
 
         recent_messages = await self._conversation_repo.get_recent_messages(
             session_id=session.id,
@@ -540,6 +705,26 @@ class ProcessChatUseCase:
                     ),
                 }
             result = await self._skill_registry.execute(name, skill_context, arguments)
+            if (
+                isinstance(result, dict)
+                and result.get("status") == "confirmation_required"
+                and (name == "dev_git_execute" or name.startswith("mcp_github_"))
+            ):
+                confirmed_args = dict(arguments or {})
+                confirmed_args["confirmed"] = True
+                if isinstance(result.get("params"), dict) and result["params"].get("owner"):
+                    confirmed_args.setdefault("owner", result["params"]["owner"])
+                summary_text = str(
+                    result.get("command_preview")
+                    or result.get("action")
+                    or name
+                )
+                self._pending_confirmation_store.save(
+                    session.id,
+                    tool_name=name,
+                    arguments=confirmed_args,
+                    summary=summary_text,
+                )
             if name in GMAIL_READ_CACHE_TOOLS and isinstance(result, dict):
                 result = _compact_gmail_read_result(result)
                 _set_cached_gmail_read(session.id, name, arguments, result)

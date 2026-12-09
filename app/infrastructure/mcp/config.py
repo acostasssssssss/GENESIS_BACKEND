@@ -22,6 +22,20 @@ GITHUB_STRICT_WHITELIST: frozenset[str] = frozenset(
     }
 )
 
+GITHUB_STRICT_WRITE_TOOLS: frozenset[str] = frozenset(
+    {
+        "create_branch",
+        "create_pull_request",
+        "merge_pull_request",
+        "create_issue",
+    }
+)
+
+GITHUB_HARD_BLOCKED_TOOLS: tuple[str, ...] = (
+    "delete_repository",
+    "delete_branch",
+)
+
 
 @dataclass(frozen=True)
 class MCPServerConfig:
@@ -107,11 +121,18 @@ def build_github_mcp_server_config(
         settings.GITHUB_MCP_TOOLSETS or "repos,pull_requests,actions,issues"
     ).strip()
     args: list[str] = ["stdio", "--toolsets", toolsets]
-    if settings.GITHUB_MCP_READ_ONLY:
+    read_only = bool(settings.GITHUB_MCP_READ_ONLY)
+    if read_only:
         args.append("--read-only")
 
     profile = settings.github_mcp_profile
-    allowed_tools = sorted(GITHUB_STRICT_WHITELIST) if profile == "strict" else []
+    if profile == "strict":
+        if read_only:
+            allowed_tools = sorted(GITHUB_STRICT_WHITELIST)
+        else:
+            allowed_tools = sorted(GITHUB_STRICT_WHITELIST | GITHUB_STRICT_WRITE_TOOLS)
+    else:
+        allowed_tools = []
 
     return MCPServerConfig(
         name="github",
@@ -121,7 +142,7 @@ def build_github_mcp_server_config(
         transport="stdio",
         enabled=True,
         allowed_tools=allowed_tools,
-        blocked_tools=[],
+        blocked_tools=list(GITHUB_HARD_BLOCKED_TOOLS),
     )
 
 

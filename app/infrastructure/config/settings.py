@@ -58,6 +58,7 @@ class Settings(BaseSettings):
     GITHUB_DEFAULT_OWNER: str = ""
     GITHUB_MAIN_BRANCH: str = "master"
     GITHUB_STAGING_BRANCH: str = "deployment"
+    GIT_STRICT_MAIN_LOCK: bool = False
 
     model_config = SettingsConfigDict(
         env_file=".env",
