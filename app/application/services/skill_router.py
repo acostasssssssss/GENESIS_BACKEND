@@ -319,6 +319,30 @@ _GMAIL_PERSONAL_SIGNALS: tuple[str, ...] = (
     "acosta",
 )
 
+_CLI_AGENT_DIET_SIGNALS: tuple[str, ...] = (
+    "gemini",
+    "agy",
+    "ag ",
+    "cli",
+    "agente",
+    "prom.md",
+    "pron.md",
+    "prompt",
+    "job",
+)
+
+_CLI_AGENT_ESSENTIAL_DEV_TOOLS: frozenset[str] = frozenset(
+    {
+        "dev_run_cli_agent",
+        "dev_cli_job_status",
+        "dev_list_projects",
+        "dev_get_last_output",
+        "dev_run_command",
+    }
+)
+
+_CLI_AGENT_MIN_CORE_TOOLS: frozenset[str] = frozenset({"save_memory_fact"})
+
 
 def _select_gmail_account_scope(
     user_norm: str,
@@ -495,6 +519,22 @@ def select_tools_with_groups(
         ):
             active_groups.discard("dev_console")
 
+    # Dieta estricta de TPM en turnos de Agente CLI (gemini / agy / prom.md / job):
+    # evita cargar os_files (7 tools), browser_media o web_search innecesarios;
+    # el agente CLI lee prom.md y edita archivos directamente en su cwd.
+    cli_agent_diet_active = (
+        "dev_console" in active_groups
+        and not gmail_diet_active
+        and _matches_any(user_norm, _CLI_AGENT_DIET_SIGNALS)
+    )
+    if cli_agent_diet_active:
+        active_groups.discard("os_files")
+        active_groups.discard("browser_media")
+        if "web_search" in active_groups and not _matches_any(
+            user_norm, _GMAIL_EXPLICIT_WEB_SIGNALS
+        ):
+            active_groups.discard("web_search")
+
     if has_pending_confirmation:
         active_groups.update({"gmail", "os_files", "dev_console"})
 
@@ -517,6 +557,15 @@ def select_tools_with_groups(
         # En dieta Gmail, omitir get_system_info para reducir tokens innecesarios
         if gmail_diet_active and norm_tool_name == "get_system_info":
             continue
+        # En dieta de Agente CLI, reducir core y dev_console a lo estrictamente esencial (<= 7 tools)
+        if cli_agent_diet_active:
+            if group == "core" and norm_tool_name not in _CLI_AGENT_MIN_CORE_TOOLS:
+                continue
+            if (
+                group == "dev_console"
+                and norm_tool_name not in _CLI_AGENT_ESSENTIAL_DEV_TOOLS
+            ):
+                continue
         # Enrutamiento por cuenta de Gmail (personal / easymoney / ambas)
         if (
             group == "gmail"

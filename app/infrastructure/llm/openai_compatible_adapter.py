@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import re
+import time
 from typing import Any
 
 import httpx
@@ -25,6 +26,32 @@ RETRYABLE_HTTP_STATUS = {404, 429, 500, 502, 503, 504}
 EXHAUSTING_HTTP_STATUS = {404, 429}
 AUTH_HTTP_STATUS = {401, 403}
 MAX_RETRY_AFTER_WAIT_SECONDS = 10.0
+MAX_TPD_COOLDOWN_SECONDS = 900.0
+DEFAULT_SHOULD_NOT_RETRY_COOLDOWN_SECONDS = 300.0
+
+_MODEL_COOLDOWNS: dict[tuple[str, str], float] = {}
+
+
+def clear_model_cooldowns() -> None:
+    """Limpia los cooldowns en memoria de modelos bloqueados por TPD."""
+    _MODEL_COOLDOWNS.clear()
+
+
+def set_model_cooldown(provider_name: str, model_id: str, seconds: float) -> None:
+    key = (provider_name.strip().lower(), model_id.strip())
+    if seconds > 0:
+        _MODEL_COOLDOWNS[key] = time.monotonic() + seconds
+
+
+def is_model_in_cooldown(provider_name: str, model_id: str) -> bool:
+    key = (provider_name.strip().lower(), model_id.strip())
+    until = _MODEL_COOLDOWNS.get(key)
+    if until is None:
+        return False
+    if time.monotonic() >= until:
+        _MODEL_COOLDOWNS.pop(key, None)
+        return False
+    return True
 
 
 _GROQ_DURATION_TOKEN_RE = re.compile(
@@ -276,10 +303,17 @@ class OpenAICompatibleLLMAdapter(LLMProviderPort):
             "Content-Type": "application/json",
         }
 
+        # Saltar modelos bloqueados por cuota diaria (TPD cooldown) si hay alternativas libres
+        active_candidates = [
+            m for m in candidates if not is_model_in_cooldown(self._provider_name, m)
+        ]
+        if not active_candidates:
+            active_candidates = list(candidates)
+
         last_exc: Exception | None = None
         last_rate_limit: LlmRateLimitInfo | None = None
         saw_rate_limit = False
-        for idx, model_id in enumerate(candidates):
+        for idx, model_id in enumerate(active_candidates):
             body: dict[str, Any] = {
                 "model": model_id,
                 "messages": openai_messages,
@@ -301,7 +335,30 @@ class OpenAICompatibleLLMAdapter(LLMProviderPort):
 
                 if status_code == 429:
                     retry_after = _parse_retry_after_seconds(response.headers)
-                    if (
+                    should_retry_hdr = (
+                        str(response.headers.get("x-should-retry") or "").strip().lower()
+                    )
+                    should_not_retry = should_retry_hdr == "false"
+
+                    if should_not_retry or (
+                        retry_after is not None and retry_after > 60.0
+                    ):
+                        cooldown_s = (
+                            min(retry_after, MAX_TPD_COOLDOWN_SECONDS)
+                            if (retry_after is not None and retry_after > 60.0)
+                            else DEFAULT_SHOULD_NOT_RETRY_COOLDOWN_SECONDS
+                        )
+                        set_model_cooldown(self._provider_name, model_id, cooldown_s)
+                        logger.warning(
+                            "Modelo '%s' (%s) bloqueado por cuota (HTTP 429, retry-after=%s, x-should-retry=%s). "
+                            "Cooldown activo por %.0fs.",
+                            model_id,
+                            self._provider_name,
+                            retry_after,
+                            should_retry_hdr or "unset",
+                            cooldown_s,
+                        )
+                    elif (
                         retry_after is not None
                         and retry_after <= MAX_RETRY_AFTER_WAIT_SECONDS
                     ):
@@ -336,7 +393,7 @@ class OpenAICompatibleLLMAdapter(LLMProviderPort):
                         f"La API key de {self._provider_name} es inválida o no tiene permisos."
                     )
 
-                has_next = idx + 1 < len(candidates)
+                has_next = idx + 1 < len(active_candidates)
                 if status_code in RETRYABLE_HTTP_STATUS:
                     if status_code == 429:
                         saw_rate_limit = True
@@ -348,7 +405,7 @@ class OpenAICompatibleLLMAdapter(LLMProviderPort):
                     )
                     last_exc = err
                     if has_next:
-                        next_model = candidates[idx + 1]
+                        next_model = active_candidates[idx + 1]
                         logger.warning(
                             "Modelo '%s' (%s) respondió HTTP %s. Cambiando a respaldo '%s'.",
                             model_id,
@@ -396,7 +453,7 @@ class OpenAICompatibleLLMAdapter(LLMProviderPort):
                             rate_limit=last_rate_limit,
                         )
                         if has_next:
-                            next_model = candidates[idx + 1]
+                            next_model = active_candidates[idx + 1]
                             logger.warning(
                                 "Reintento con temperature=0.0 también falló en '%s' (%s, HTTP %s). "
                                 "Cambiando a respaldo '%s'.",
@@ -427,9 +484,9 @@ class OpenAICompatibleLLMAdapter(LLMProviderPort):
                 raise
             except (httpx.TimeoutException, httpx.NetworkError) as exc:
                 last_exc = exc
-                has_next = idx + 1 < len(candidates)
+                has_next = idx + 1 < len(active_candidates)
                 if has_next:
-                    next_model = candidates[idx + 1]
+                    next_model = active_candidates[idx + 1]
                     logger.warning(
                         "Modelo '%s' (%s) falló por red/timeout (%s). Cambiando a respaldo '%s'.",
                         model_id,
@@ -582,6 +639,19 @@ class OpenAICompatibleLLMAdapter(LLMProviderPort):
                             "content": json.dumps(result, ensure_ascii=False),
                         }
                     )
+
+                    # Tras completar o pedir confirmación en dev_run_cli_agent,
+                    # omitir el array tools en el paso siguiente de redacción (ahorro directo de TPM)
+                    if (
+                        fn_name == "dev_run_cli_agent"
+                        and isinstance(result, dict)
+                        and (
+                            result.get("status")
+                            in {"running", "ok", "confirmation_required", "error"}
+                            or "error" in result
+                        )
+                    ):
+                        openai_tools = None
 
             # Cierre limpio anti-bucle: sintetizar respuesta natural sin herramientas
             openai_messages.append(

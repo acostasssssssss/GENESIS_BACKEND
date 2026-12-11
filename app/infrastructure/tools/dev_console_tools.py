@@ -28,11 +28,14 @@ PROJECT_MEMORY_CATEGORY = "proyecto"
 
 MANDATORY_REPORT_INSTRUCTION = (
     "[INSTRUCCIÓN DE SALIDA OBLIGATORIA]\n"
-    "Sobrescribe y guarda tu informe completo en el archivo `GENESIS_ULTIMO_INFORME.md` "
-    "en la raíz del directorio actual, incluyendo al inicio la fecha y hora actual (YYYY-MM-DD HH:MM). "
-    "Incluso si el prompt anterior indica modo solo lectura, tienes autorización explícita únicamente "
-    "para crear o sobrescribir `GENESIS_ULTIMO_INFORME.md` sin modificar ningún otro archivo del proyecto. "
-    "Al terminar, responde en consola brevemente confirmando que el informe quedó guardado."
+    "1. Ejecuta primero todas las creaciones, ediciones o tareas solicitadas en el prompt del usuario "
+    "dentro del directorio actual (a menos que el prompt del usuario pida explícitamente modo solo lectura).\n"
+    "2. Al finalizar, guarda o sobrescribe tu bitácora/informe en `GENESIS_ULTIMO_INFORME.md` "
+    "en la raíz del directorio actual (sin sustituir los archivos pedidos en el prompt), "
+    "incluyendo al inicio la fecha y hora actual (YYYY-MM-DD HH:MM). "
+    "Si el prompt del usuario pidió explícitamente modo solo lectura, tienes autorización únicamente "
+    "para escribir `GENESIS_ULTIMO_INFORME.md`.\n"
+    "3. Responde brevemente en consola confirmando los archivos creados/modificados y que el informe quedó guardado."
 )
 
 
@@ -199,6 +202,64 @@ def build_agent_prompt(effective_prompt: str) -> str:
     if "[INSTRUCCIÓN DE SALIDA OBLIGATORIA]" in base:
         return base
     return f"{base}\n\n{MANDATORY_REPORT_INSTRUCTION}"
+
+
+def build_cli_agent_command(
+    *,
+    agent_exe: str,
+    extra_args: list[str],
+    continue_session: bool,
+    continue_flag: str,
+    timeout_s: int,
+    agent_prompt: str,
+) -> tuple[list[str], str]:
+    """Arma el comando CLI asegurando el flag oficial de auto-aprobación en modo headless."""
+    stem = Path(agent_exe).stem.lower()
+    cleaned_extra = list(extra_args)
+
+    if stem == "gemini":
+        # Gemini CLI usa -y / --yolo (o --approval-mode=yolo) en modo headless;
+        # limpiar flags exclusivos de agy/claude si vienen heredados del .env
+        filtered: list[str] = []
+        skip_next = False
+        for arg in cleaned_extra:
+            if skip_next:
+                skip_next = False
+                continue
+            if arg == "--dangerously-skip-permissions":
+                continue
+            if arg == "--print-timeout":
+                skip_next = True
+                continue
+            if arg.startswith("--print-timeout="):
+                continue
+            filtered.append(arg)
+        cleaned_extra = filtered
+
+        has_yolo = any(
+            a in {"-y", "--yolo"} or a.startswith("--approval-mode")
+            for a in cleaned_extra
+        )
+        if not has_yolo:
+            cleaned_extra.append("-y")
+    else:
+        # agy / ag / claude: auto-aprobación de herramientas en modo print
+        if "--dangerously-skip-permissions" not in cleaned_extra:
+            cleaned_extra.append("--dangerously-skip-permissions")
+        if stem == "agy" and not any(
+            a == "--print-timeout" or a.startswith("--print-timeout=")
+            for a in cleaned_extra
+        ):
+            cleaned_extra.extend(["--print-timeout", f"{timeout_s}s"])
+
+    cmd_args: list[str] = [agent_exe]
+    if continue_session and continue_flag:
+        cmd_args.append(continue_flag)
+    cmd_args.extend(cleaned_extra)
+
+    flags_preview = " ".join([Path(agent_exe).name, *cmd_args[1:], "-p <prompt>"])
+    cmd_args.extend(["-p", agent_prompt])
+    return cmd_args, flags_preview
 
 _ANSI_ESCAPE_RE = re.compile(
     r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1B\\))"
@@ -797,20 +858,16 @@ class DevRunCliAgentSkill(BaseSkillPort):
         raw_extra = (settings.CLI_AGENT_EXTRA_ARGS or "").strip()
         extra_args = shlex.split(raw_extra) if raw_extra else []
 
-        cmd_args: list[str] = [agent_exe]
-        if continue_session and continue_flag:
-            cmd_args.append(continue_flag)
-        cmd_args.extend(extra_args)
-
-        if (
-            Path(agent_exe).stem.lower() == "agy"
-            and "--print-timeout" not in extra_args
-        ):
-            cmd_args.extend(["--print-timeout", f"{timeout_s}s"])
-
         agent_prompt = build_agent_prompt(effective_prompt)
-        cmd_args.extend(["-p", agent_prompt])
-        cmd_summary = f"{Path(agent_exe).name} {'-c ' if continue_session else ''}-p <prompt>"
+        cmd_args, cmd_summary = build_cli_agent_command(
+            agent_exe=agent_exe,
+            extra_args=extra_args,
+            continue_session=continue_session,
+            continue_flag=continue_flag,
+            timeout_s=timeout_s,
+            agent_prompt=agent_prompt,
+        )
+        prompt_excerpt = re.sub(r"\s+", " ", effective_prompt).strip()[:140]
 
         async def _execute_agent_process() -> tuple[str, int | None, str]:
             try:
@@ -855,6 +912,13 @@ class DevRunCliAgentSkill(BaseSkillPort):
                 prompt=effective_prompt,
                 runner=_execute_agent_process,
             )
+            logger.info(
+                "CLI job iniciado | job_id=%s | mode=background | cwd=%s | cmd=%s | prompt='%s'",
+                job.job_id,
+                str(project_dir),
+                cmd_summary,
+                prompt_excerpt,
+            )
             return {
                 "status": "running",
                 "background": True,
@@ -867,6 +931,13 @@ class DevRunCliAgentSkill(BaseSkillPort):
                     f"Te avisaré cuando termine y guardaré el informe en {REPORT_FILENAME}."
                 ),
             }
+
+        logger.info(
+            "CLI job iniciado | mode=sync | cwd=%s | cmd=%s | prompt='%s'",
+            str(project_dir),
+            cmd_summary,
+            prompt_excerpt,
+        )
 
         initial_report_mtime = get_report_mtime(str(project_dir))
         started = time.monotonic()

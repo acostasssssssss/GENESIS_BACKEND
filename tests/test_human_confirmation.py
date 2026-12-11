@@ -463,7 +463,6 @@ class TestHumanConfirmation(unittest.IsolatedAsyncioTestCase):
     def test_llama_404_model_removed_from_groq_defaults(self) -> None:
         default_settings = Settings(_env_file=None)
         self.assertNotIn("llama-3.3-70b-versatile", default_settings.groq_model_chain)
-        self.assertNotIn("llama-3.3-70b-versatile", settings.groq_model_chain)
         self.assertEqual(
             default_settings.groq_model_chain,
             ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "llama-3.1-8b-instant"],

@@ -10,9 +10,12 @@ from app.domain.entities.events import AgentEvent
 from app.domain.entities.rate_limit import LlmRateLimitInfo
 from app.domain.exceptions import LLMProviderError
 from app.domain.ports.llm import LLMReply
+from app.domain.ports.skills import SkillDefinition
 from app.infrastructure.llm.openai_compatible_adapter import (
     OpenAICompatibleLLMAdapter,
     _parse_groq_duration_seconds,
+    clear_model_cooldowns,
+    is_model_in_cooldown,
 )
 
 
@@ -225,6 +228,165 @@ class GroqRateLimitExtractionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("rate_limit", reply_events[0].data)
         self.assertEqual(reply_events[0].data["rate_limit"]["remaining_tokens"], 5120)
         self.assertEqual(reply_events[0].data["rate_limit"]["reset_tokens_seconds"], 19.5)
+
+    async def test_tpd_cooldown_skips_blocked_model_on_subsequent_request(self) -> None:
+        clear_model_cooldowns()
+        called_models: list[str] = []
+
+        class _FakeClientTPD:
+            def __init__(self, *args, **kwargs) -> None:
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, exc_type, exc, tb) -> None:
+                return None
+
+            async def post(self, url, headers=None, json=None):
+                model_id = str((json or {}).get("model") or "")
+                called_models.append(model_id)
+                req = httpx.Request("POST", url)
+                if model_id == "openai/gpt-oss-120b":
+                    return httpx.Response(
+                        429,
+                        request=req,
+                        headers={
+                            "x-should-retry": "false",
+                            "retry-after": "3600",
+                        },
+                        text="daily token limit exceeded",
+                    )
+                return httpx.Response(
+                    200,
+                    request=req,
+                    json={
+                        "model": model_id,
+                        "choices": [
+                            {"message": {"role": "assistant", "content": "OK desde respaldo."}}
+                        ],
+                    },
+                )
+
+        adapter = OpenAICompatibleLLMAdapter(
+            api_key="gsk_fake",
+            base_url="https://api.groq.com/openai/v1",
+            model="openai/gpt-oss-120b",
+            fallback_models=["openai/gpt-oss-20b"],
+            provider_name="groq",
+        )
+
+        try:
+            with patch(
+                "app.infrastructure.llm.openai_compatible_adapter.httpx.AsyncClient",
+                _FakeClientTPD,
+            ):
+                r1 = await adapter.generate_reply(messages=[{"role": "user", "content": "hola 1"}])
+                self.assertEqual(r1.model, "openai/gpt-oss-20b")
+                self.assertTrue(is_model_in_cooldown("groq", "openai/gpt-oss-120b"))
+
+                # Segunda petición debe saltar directamente a openai/gpt-oss-20b sin tocar gpt-oss-120b
+                r2 = await adapter.generate_reply(messages=[{"role": "user", "content": "hola 2"}])
+                self.assertEqual(r2.model, "openai/gpt-oss-20b")
+
+            self.assertEqual(
+                called_models,
+                ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "openai/gpt-oss-20b"],
+            )
+        finally:
+            clear_model_cooldowns()
+
+    async def test_omits_tools_schema_after_dev_run_cli_agent_completes(self) -> None:
+        clear_model_cooldowns()
+        payloads: list[dict] = []
+
+        class _FakeClientToolClose:
+            def __init__(self, *args, **kwargs) -> None:
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, exc_type, exc, tb) -> None:
+                return None
+
+            async def post(self, url, headers=None, json=None):
+                payloads.append(dict(json or {}))
+                req = httpx.Request("POST", url)
+                if len(payloads) == 1:
+                    return httpx.Response(
+                        200,
+                        request=req,
+                        json={
+                            "model": "openai/gpt-oss-20b",
+                            "choices": [
+                                {
+                                    "message": {
+                                        "role": "assistant",
+                                        "content": None,
+                                        "tool_calls": [
+                                            {
+                                                "id": "call_1",
+                                                "type": "function",
+                                                "function": {
+                                                    "name": "dev_run_cli_agent",
+                                                    "arguments": '{"project_name":"backend","confirmed":true}',
+                                                },
+                                            }
+                                        ],
+                                    }
+                                }
+                            ],
+                        },
+                    )
+                return httpx.Response(
+                    200,
+                    request=req,
+                    json={
+                        "model": "openai/gpt-oss-20b",
+                        "choices": [
+                            {
+                                "message": {
+                                    "role": "assistant",
+                                    "content": "Agente lanzado en segundo plano.",
+                                }
+                            }
+                        ],
+                    },
+                )
+
+        async def _fake_exec(name: str, args: dict):
+            return {"status": "running", "job_id": "job-01"}
+
+        adapter = OpenAICompatibleLLMAdapter(
+            api_key="gsk_fake",
+            base_url="https://api.groq.com/openai/v1",
+            model="openai/gpt-oss-20b",
+            fallback_models=[],
+            provider_name="groq",
+        )
+        sample_tools = [
+            SkillDefinition(
+                name="dev_run_cli_agent",
+                description="Ejecuta CLI",
+                parameters_schema={"type": "object", "properties": {}},
+            )
+        ]
+
+        with patch(
+            "app.infrastructure.llm.openai_compatible_adapter.httpx.AsyncClient",
+            _FakeClientToolClose,
+        ):
+            reply = await adapter.generate_reply(
+                messages=[{"role": "user", "content": "ejecuta el agente"}],
+                tools=sample_tools,
+                tool_executor=_fake_exec,
+            )
+
+        self.assertEqual(reply.text, "Agente lanzado en segundo plano.")
+        self.assertEqual(len(payloads), 2)
+        self.assertIn("tools", payloads[0])
+        self.assertNotIn("tools", payloads[1])
 
 
 if __name__ == "__main__":

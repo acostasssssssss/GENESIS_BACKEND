@@ -265,6 +265,55 @@ class SmartMemoryRelevanceTests(unittest.TestCase):
         self.assertLessEqual(len(lines), 4)
         self.assertLessEqual(len(ctx), 350)
 
+    def test_accented_genesis_project_query_selects_unpinned_genesis_memory(self) -> None:
+        facts = [
+            _fact(
+                "nombre",
+                "Carlos",
+                category="identidad",
+                importance=5,
+                minutes_ago=1,
+                fact_id=1,
+            ),
+            _fact(
+                "rutina_diaria",
+                "Entrenar a las 7am y revisar correos",
+                category="rutina",
+                importance=4,
+                minutes_ago=2,
+                fact_id=2,
+            ),
+            _fact(
+                "creditrack_paths",
+                "BACKEND: C:\\proj\\creditrack-backend FRONTEND: C:\\proj\\creditrack-frontend",
+                category="Proyectos",
+                importance=4,
+                minutes_ago=3,
+                fact_id=3,
+            ),
+            _fact(
+                "genesis",
+                "BACKEND: C:\\proj\\GENESIS\\GENESIS_BACKEND FRONTEND: C:\\proj\\GENESIS\\GENESIS_FRONTEND",
+                category="Proyectos",
+                importance=3,
+                is_pinned=False,
+                minutes_ago=15,
+                fact_id=4,
+            ),
+        ]
+
+        selector = MemoryRelevanceSelector(max_items=2, max_chars=1800)
+        query = "En el proyecto Génesis ejecuta Geminicli y dile que ejecute prom.md en backing"
+        selected = selector.select_facts(query, facts)
+        ctx = selector.build_memory_context(query, facts)
+
+        keys = [f.key for f in selected]
+        self.assertEqual(keys[0], "genesis")
+        self.assertIsNotNone(ctx)
+        assert ctx is not None
+        self.assertIn("GENESIS_BACKEND", ctx)
+        self.assertIn("GENESIS_FRONTEND", ctx)
+
 
 class SmartMemoryMigrationTests(unittest.TestCase):
     def test_sqlite_legacy_migration_adds_columns_without_losing_rows(self) -> None:

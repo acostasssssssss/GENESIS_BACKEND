@@ -37,12 +37,22 @@ _STOPWORDS: frozenset[str] = frozenset(
 _PROJECT_KEYWORDS: frozenset[str] = frozenset(
     {
         "creditrack", "genesis", "backend", "frontend", "mobile",
-        "ruta", "rutas", "carpeta", "carpetas", "proyecto", "proyectos",
-        "repo", "repos", "repositorio", "repositorios", "path", "paths",
-        "api", "app", "deploy", "deployment", "branch", "rama", "ramas",
-        "git", "github", "puerto", "servidor", "docker", "tauri",
+        "ruta", "rutas", "carpeta", "carpetas", "directorio", "directorios",
+        "proyecto", "proyectos", "repo", "repos", "repositorio", "repositorios",
+        "path", "paths", "api", "app", "deploy", "deployment", "branch", "rama",
+        "ramas", "git", "github", "puerto", "servidor", "docker", "tauri",
         "vite", "fastapi", "postgres", "postgresql", "neon", "sqlite",
         "saas", "codigo", "codebase", "build", "test", "tests",
+        "cli", "gemini", "geminicli", "agy", "prom", "pron", "prompt", "backing",
+    }
+)
+
+_DEV_CONTEXT_SIGNALS: frozenset[str] = frozenset(
+    {
+        "proyecto", "proyectos", "repositorio", "repositorios", "repo", "repos",
+        "carpeta", "carpetas", "directorio", "directorios", "ruta", "rutas",
+        "backend", "frontend", "mobile", "backing", "cli", "gemini", "geminicli",
+        "agy", "prom", "pron", "prompt", "git", "github",
     }
 )
 
@@ -63,12 +73,21 @@ def normalize_text(text: str) -> str:
     return re.sub(r"\s+", " ", cleaned).strip()
 
 
-def tokenize(text: str) -> list[str]:
+def tokenize(
+    text: str,
+    *,
+    preserve_words: frozenset[str] | set[str] | None = None,
+) -> list[str]:
     """Tokeniza un texto normalizado descartando stopwords y tokens de 1 carácter."""
     norm = normalize_text(text)
     if not norm:
         return []
-    return [tok for tok in norm.split() if len(tok) >= 2 and tok not in _STOPWORDS]
+    keep = preserve_words or frozenset()
+    return [
+        tok
+        for tok in norm.split()
+        if len(tok) >= 2 and (tok in keep or tok not in _STOPWORDS)
+    ]
 
 
 def _recency_timestamp(fact: MemoryFactEntity) -> float:
@@ -123,20 +142,41 @@ class MemoryRelevanceSelector:
             return pinned[:limit]
 
         remaining_slots = limit - len(pinned)
-        query_tokens = set(tokenize(user_message))
+        norm_message = normalize_text(user_message)
+        raw_message_words = set(norm_message.split())
+
+        # Nunca bloquear "genesis" (ni claves de proyectos) como stopword cuando
+        # coincide con un recuerdo de Proyectos o el mensaje tiene contexto dev/proyecto.
+        project_fact_keys: set[str] = set()
+        for fact in unpinned:
+            if normalize_text(fact.category) in _PROJECT_CATEGORIES:
+                project_fact_keys.update(
+                    w for w in normalize_text(fact.key.replace("_", " ")).split() if len(w) >= 2
+                )
+
+        has_dev_context = bool(raw_message_words & _DEV_CONTEXT_SIGNALS)
+        preserve_query_words = (
+            project_fact_keys | {"genesis"}
+            if has_dev_context
+            else project_fact_keys
+        )
+
+        query_tokens = set(tokenize(user_message, preserve_words=preserve_query_words))
         project_hits = query_tokens & _PROJECT_KEYWORDS
 
         scored_unpinned: list[tuple[float, int, float, MemoryFactEntity]] = []
 
-        if query_tokens:
+        if query_tokens or has_dev_context:
             for fact in unpinned:
                 norm_key = normalize_text(fact.key.replace("_", " "))
                 norm_cat = normalize_text(fact.category)
                 norm_content = normalize_text(fact.content)
+                is_project_fact = norm_cat in _PROJECT_CATEGORIES
 
-                key_tokens = set(tokenize(norm_key))
+                fact_preserve = {"genesis"} | project_fact_keys if is_project_fact else frozenset()
+                key_tokens = set(tokenize(norm_key, preserve_words=fact_preserve))
                 cat_tokens = set(tokenize(norm_cat))
-                content_tokens = set(tokenize(norm_content))
+                content_tokens = set(tokenize(norm_content, preserve_words=fact_preserve))
 
                 score = 0.0
 
@@ -165,8 +205,12 @@ class MemoryRelevanceSelector:
                     )
                     if matched_project:
                         score += 4.0
-                        if (fact.category or "").strip().lower() in _PROJECT_CATEGORIES:
+                        if is_project_fact:
                             score += 2.0
+
+                # Boost contextual para recuerdos de categoría Proyectos cuando hay señales dev/rutas
+                if has_dev_context and is_project_fact:
+                    score += 3.0
 
                 if score > 0.0:
                     scored_unpinned.append(

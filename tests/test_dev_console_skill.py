@@ -38,6 +38,7 @@ from app.infrastructure.tools.dev_console_tools import (
     DevRunCommandSkill,
     _resolve_prompt_file,
     build_agent_prompt,
+    build_cli_agent_command,
     clear_last_outputs,
     compact_output,
     is_destructive_command,
@@ -627,6 +628,114 @@ class TestDevConsoleSkills(unittest.IsolatedAsyncioTestCase):
         self.assertIn(MANDATORY_REPORT_INSTRUCTION, prompt_sent)
         self.assertIn("GENESIS_ULTIMO_INFORME.md", prompt_sent)
         self.assertIn("solo lectura", prompt_sent.lower())
+        self.assertNotIn("sin modificar ningún otro archivo del proyecto", prompt_sent)
+
+    def test_build_cli_agent_command_auto_approval_flags_for_gemini_and_agy(self) -> None:
+        gemini_cmd, gemini_preview = build_cli_agent_command(
+            agent_exe="gemini.cmd",
+            extra_args=["--output-format", "text", "--dangerously-skip-permissions", "--print-timeout", "780s"],
+            continue_session=False,
+            continue_flag="-c",
+            timeout_s=780,
+            agent_prompt="Crea GUIA_DE_USO.md",
+        )
+        self.assertIn("-y", gemini_cmd)
+        self.assertNotIn("--dangerously-skip-permissions", gemini_cmd)
+        self.assertNotIn("--print-timeout", gemini_cmd)
+        self.assertIn("-p", gemini_cmd)
+        self.assertIn("-y", gemini_preview)
+
+        agy_cmd, agy_preview = build_cli_agent_command(
+            agent_exe="agy.exe",
+            extra_args=["--output-format", "text"],
+            continue_session=False,
+            continue_flag="-c",
+            timeout_s=780,
+            agent_prompt="Crea GUIA_DE_USO.md",
+        )
+        self.assertIn("--dangerously-skip-permissions", agy_cmd)
+        self.assertIn("--print-timeout", agy_cmd)
+        self.assertIn("780s", agy_cmd)
+        self.assertIn("--dangerously-skip-permissions", agy_preview)
+
+    async def test_dev_run_cli_agent_uses_exact_cwd_and_logs_command_and_completion(self) -> None:
+        mem_repo = _InMemoryRepo()
+        ctx = SkillContext(session_id="s-cwd", memory_repo=mem_repo)
+        reg_skill = DevRegisterProjectSkill()
+        run_cli = DevRunCliAgentSkill()
+        captured: dict[str, Any] = {}
+
+        def _fake_run(args: list[str], *, cwd: str, timeout: int, shell: bool = False):
+            captured["args"] = list(args)
+            captured["cwd"] = cwd
+            return 0, "Creado GUIA_DE_USO.md y actualizado GENESIS_ULTIMO_INFORME.md."
+
+        with tempfile.TemporaryDirectory() as tmp:
+            backend_dir = Path(tmp) / "GENESIS_BACKEND"
+            backend_dir.mkdir()
+            await reg_skill.execute(ctx, name="genesis_backend", path=str(backend_dir))
+
+            with (
+                patch.object(dev_console_tools, "resolve_cli_agent_executable", return_value="gemini.cmd"),
+                patch.object(dev_console_tools, "_run_subprocess_sync", side_effect=_fake_run),
+                self.assertLogs("app.infrastructure.tools.dev_console_tools", level="INFO") as start_logs,
+                self.assertLogs("GENESIS.dev.cli_jobs", level="INFO") as end_logs,
+            ):
+                res = await run_cli.execute(
+                    ctx,
+                    project_name="genesis_backend",
+                    prompt_text="Crea GUIA_DE_USO.md en este directorio.",
+                    background=False,
+                    confirmed=True,
+                )
+
+            self.assertEqual(res.get("status"), "ok")
+            self.assertEqual(Path(captured["cwd"]).resolve(), backend_dir.resolve())
+            self.assertIn("-y", captured["args"])
+            self.assertTrue(any("CLI job iniciado" in m and "cwd=" in m for m in start_logs.output))
+            self.assertTrue(any("CLI job finalizado" in m and "git_changes=" in m for m in end_logs.output))
+
+    def test_cli_agent_prom_md_turn_excludes_os_files_and_caps_tools_to_7(self) -> None:
+        all_tools = [
+            SkillDefinition(name=n, description=n, parameters_schema={"type": "object"})
+            for n in (
+                "save_memory_fact",
+                "delete_memory_fact",
+                "get_system_info",
+                "web_search",
+                "os_create_folder",
+                "os_list_directory",
+                "os_rename_or_move",
+                "os_open_in_explorer",
+                "os_delete_path",
+                "list_sandbox_directory",
+                "create_sandbox_item",
+                "browser_open_url",
+                "browser_play_youtube",
+                "dev_register_project",
+                "dev_list_projects",
+                "dev_run_command",
+                "dev_run_cli_agent",
+                "dev_cli_job_status",
+                "dev_get_last_output",
+            )
+        ]
+
+        selected = select_tools_for_turn(
+            user_message="ejecuta el agente gemini con el archivo prom.md en la carpeta del proyecto",
+            recent_messages=[],
+            all_tools=all_tools,
+        )
+        names = {t.name for t in selected}
+        self.assertIn("dev_run_cli_agent", names)
+        self.assertIn("dev_cli_job_status", names)
+        self.assertNotIn("os_create_folder", names)
+        self.assertNotIn("os_list_directory", names)
+        self.assertNotIn("os_delete_path", names)
+        self.assertNotIn("browser_open_url", names)
+        self.assertNotIn("web_search", names)
+        self.assertNotIn("get_system_info", names)
+        self.assertLessEqual(len(names), 7)
 
     async def test_case_a_agent_writes_report_preserved_and_compacted_for_summarizer(
         self,

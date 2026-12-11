@@ -1,307 +1,275 @@
-# GÉNESIS // Backend
+# GÉNESIS — Modular AI Assistant Backend
 
-![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
-![FastAPI](https://img.shields.io/badge/FastAPI-0.165-009688?logo=fastapi&logoColor=white)
-![Architecture](https://img.shields.io/badge/Architecture-Clean%20Architecture-0EA5E9)
-![MCP](https://img.shields.io/badge/Protocol-MCP%20Ready-8B5CF6)
+> Backend conversacional y agente modular en tiempo real construido con **FastAPI**, **Clean Architecture verificada por AST**, **MCP multi-cuenta** (Gmail y GitHub), **memoria selectiva por relevancia** y **telemetría de cuota TPM en vivo**.
 
-Motor backend conversacional, de voz y agente con herramientas de **GÉNESIS** — un asistente personal inteligente diseñado para conectarse en tiempo real con la interfaz de escritorio/web (`GENESIS_FRONTEND`) y canales externos como Telegram.
-
-Expone una API REST y un canal WebSocket bidireccional con soporte para modelos LLM multi-proveedor, transcripción y síntesis de voz de baja latencia, memoria persistente en PostgreSQL, búsqueda web, habilidades locales controladas y herramientas externas vía **Model Context Protocol (MCP)**.
-
----
-
-## 1. Capacidades Actuales
-
-- **Motor LLM "Solo Groq" por defecto:** opera con la cadena `openai/gpt-oss-120b` → `openai/gpt-oss-20b` mediante cliente OpenAI-compatible, con manejo automático de `HTTP 429` (`retry-after <= 10s`), exclusión de modelos agotados dentro del mismo turno, caché en memoria de lecturas (TTL de 90 s) y recorte de historial a los últimos 8 mensajes para optimizar el consumo de tokens por minuto.
-- **Respaldo Gemini opcional:** arquitectura multi-proveedor (`FallbackLLMProvider`) lista para habilitarse desde `.env` mediante `ENABLE_GEMINI_FALLBACK=true` y `GEMINI_API_KEY` (recomendado para cuentas con cuota o plan pago).
-- **Voz de baja latencia (STT + TTS):**
-  - **Transcripción (STT):** endpoint `POST /api/voice/transcribe` impulsado por **Groq Whisper** (`whisper-large-v3-turbo`) con vocabulario guía en español, normalización de MIME/extensiones y límite de 10 MB.
-  - **Síntesis neuronal (TTS):** endpoints `GET /voice/voices` y `POST /voice/speak` usando **Microsoft Edge TTS** (`es-CO-SalomeNeural` por defecto).
-- **Integración Gmail vía MCP (`stdio`):** lectura, búsqueda, borradores y envío de correos mediante `@gongrzhe/server-gmail-autoauth-mcp`, con identidad de cuenta propia (`GMAIL_SELF_EMAIL`), guardrail de validación de destinatarios (bloquea direcciones sin `@` o dominios ficticios como `example.com`), compactación de cuerpos largos (2,500 caracteres) y **confirmación obligatoria por voz** para acciones destructivas (`delete_email`, `batch_delete_emails`).
-- **Búsqueda web y memoria persistente:**
-  - Skill `web_search` con **Tavily** (y respaldo gratuito con DuckDuckGo si `TAVILY_API_KEY` está vacía).
-  - Persistencia asíncrona de sesiones, historial de chat y hechos de memoria a largo plazo (`save_memory_fact` / `delete_memory_fact` y CRUD REST `/memory`) en **PostgreSQL (Neon)** con **SQLAlchemy 2 Async + Alembic**.
-- **Habilidades locales y sandbox (`GENESIS_MODE=local`):** utilidades controladas de escritorio (`local_pc_skills`, `sandbox_fs_skills`, `get_system_info`) que se desactivan automáticamente en modo `cloud`.
-- **Canal Telegram opcional:** webhook (`POST /telegram/webhook`) con validación de secreto y lista blanca de `chat_id`.
+<p align="left">
+  <img src="https://img.shields.io/badge/Python-3.12+-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.12+" />
+  <img src="https://img.shields.io/badge/FastAPI-0.165-009688?style=flat-square&logo=fastapi&logoColor=white" alt="FastAPI 0.165" />
+  <img src="https://img.shields.io/badge/Clean%20Architecture-AST%20Verified-0EA5E9?style=flat-square" alt="Clean Architecture AST Verified" />
+  <img src="https://img.shields.io/badge/Tests-114%20Passing-22C55E?style=flat-square" alt="Tests 114 Passing" />
+  <img src="https://img.shields.io/badge/Protocol-MCP%20Ready-8B5CF6?style=flat-square" alt="MCP Ready" />
+  <img src="https://img.shields.io/badge/CI-GitHub%20Actions%20Planned-64748B?style=flat-square&logo=githubactions&logoColor=white" alt="CI Planned" />
+</p>
 
 ---
 
-## 2. Arquitectura y Metodología
+### Demo Visual
 
-### Clean Architecture + Regla de Pureza de Dependencias
+> **Espacio reservado para demo (GIF / video corto de 1–2 min):**
+> Flujo real desde el HUD 3D (`GENESIS_FRONTEND`) interactuando por voz y texto con `GENESIS_BACKEND` — consulta de correos multi-cuenta, inspección de repositorios Git/GitHub, estación de memoria persistente y monitor de cuota TPM en tiempo real.
+>
+> - Repositorio Frontend: [`GENESIS_FRONTEND`](../GENESIS_FRONTEND) *(React 19 + TypeScript + Three.js + Tauri v2)*
 
-El proyecto está organizado en 4 capas estrictas siguiendo **Clean Architecture** y **Puertos y Adaptadores (Hexagonal)**:
+---
 
+## 1. Propósito y Casos de Uso Reales
+
+**GÉNESIS** resuelve la fricción de operar múltiples herramientas de desarrollo y productividad desde un único asistente conversacional por voz o texto, diseñado para ejecutarse en local (`GENESIS_MODE=local`) o en la nube (`GENESIS_MODE=cloud`):
+
+- **Gestión multi-cuenta de Gmail:** buscar, leer, redactar, enviar y archivar correos entre múltiples cuentas aisladas (ej. personal y secundaria) con confirmación humana obligatoria para eliminaciones.
+- **Automatización de GitHub y Git local:** inspeccionar repositorios, ramas, commits, PRs y workflows vía servidor oficial **GitHub MCP**, y ejecutar operaciones seguras de Git local (`status`, `diff`, `branch`, `commit`, `pull`, `push`) con candados de confirmación deterministas.
+- **Memoria persistente orientada a proyectos:** recordar rutas locales, preferencias, reglas y contexto técnico entre sesiones sin saturar el prompt del LLM.
+- **Control local asistido y visión de pantalla:** ejecutar comandos/agentes CLI en proyectos registrados con reportes estructurados, abrir recursos del sistema y analizar capturas de pantalla bajo demanda (`screen_vision`).
+
+---
+
+## 2. Aspectos Destacados de Ingeniería
+
+### Clean Architecture estricta verificada por AST
+- Las capas `app/domain/` y `app/application/` mantienen **0 imports externos** (sin `fastapi`, `sqlalchemy`, `httpx`, `pydantic`, `sqlite3` ni referencias a `app.infrastructure` o `app.presentation`).
+- La pureza de dependencias se valida de forma automatizada mediante un analizador de árbol sintáctico (`ast`) en Python.
+
+### Optimización de Tokens y Resiliencia LLM (Groq TPM)
+- **`SkillRouter` dinámico con dieta estricta:** inyecta únicamente el subconjunto de herramientas relevante para cada turno según intención y cuenta de correo (`gmail_personal`, `gmail_easymoney` o ambas), reduciendo un turno típico de Gmail de **22+ tools a 8 tools activas**.
+- **Compactación de salidas e historial acotado:** recorta y normaliza salidas largas de herramientas MCP (límite de `2,200` caracteres para Gmail) y limita el historial reciente enviado al LLM para evitar desbordamientos de contexto entre rondas de tools.
+- **Resiliencia ante `HTTP 429` y `HTTP 400` (`tool_use_failed`):**
+  - Ante errores de validación de *tool calls* (p. ej. tokens fugados en nombres de herramientas), reintenta automáticamente **1 vez** con `temperature=0.0` antes de conmutar al siguiente modelo.
+  - Cadena de fallback multi-modelo configurable (`openai/gpt-oss-120b → openai/gpt-oss-20b → llama-3.1-8b-instant`) más respaldo opcional a Gemini (`FallbackLLMProvider`).
+- **Telemetría TPM en tiempo real (0 peticiones extra):** captura los encabezados nativos `x-ratelimit-*` y `retry-after` de cada respuesta `200` y `429` de Groq, normaliza duraciones (`26.384s`, `500ms`, `1m26.4s`, `1h2m3s`) y propaga `rate_limit` por WebSocket `/ws/chat` y HTTP `POST /chat`.
+
+### Motor de Memoria Selectiva por Relevancia
+- **`MemoryRelevanceSelector` en Python puro (`< 2 ms`):** sin embeddings pesados ni dependencias ML (`torch`, `faiss`, `numpy`). Combina normalización sin tildes, stopwords ES/EN, afinidad por proyectos, solapamiento léxico (`key > category > content`), prioridad absoluta para recuerdos fijados (`is_pinned`) y fallback mínimo en mensajes genéricos.
+- **Presupuesto estricto de contexto:** limita los recuerdos inyectados por turno mediante `MEMORY_MAX_CONTEXT_ITEMS` y `MEMORY_MAX_CONTEXT_CHARS`.
+- **Auto-extracción determinista y migración segura:** `extract_explicit_memory` detecta instrucciones explícitas (*"recuerda que..."*, *"guarda en memoria que..."*, *"mi X es Y"*) sin llamadas adicionales al LLM, y el repositorio aplica migración idempotente de columnas (`is_pinned`, `updated_at`) tanto en PostgreSQL como en SQLite sin pérdida de datos.
+
+### Integración MCP Multi-Cuenta con Seguridad
+- **Aislamiento de credenciales OAuth:** múltiples alias de Gmail comparten el archivo de cliente OAuth mientras cada cuenta guarda su propio token independiente.
+- **Perfil estricto (`allowlist`):** cada instancia de Gmail expone solo las **6 herramientas esenciales** (`search_emails`, `read_email`, `send_email`, `draft_email`, `modify_email`, `delete_email`), y GitHub MCP opera con perfil `strict` / `full` y modo `read_only` configurable.
+- **Guards deterministas:** bloqueo de destinatarios inválidos/ficticios, confirmación obligatoria para acciones destructivas (`delete_email`, `os_delete_path`, comandos peligrosos) y almacén de confirmaciones pendientes (`PendingConfirmationStore`).
+
+### Pipeline de Voz de Baja Latencia
+- **STT:** transcripción de audio (`POST /api/voice/transcribe`, límite 10 MB) con **Groq Whisper** (`whisper-large-v3-turbo`) y normalización de MIME/extensiones.
+- **TTS híbrido:** **ElevenLabs** con fallback automático a **Microsoft Edge TTS** (`FallbackTTSAdapter`) para continuidad ante cuotas agotadas.
+- **Wake Word local:** detección de palabra clave por streaming WebSocket (`/ws/wake`) usando **Vosk** con degradación limpia si el modelo local no está instalado.
+
+---
+
+## 3. Diagrama de Arquitectura
+
+```mermaid
+flowchart LR
+    HUD["Cliente HUD (Web / Tauri Desktop) + Telegram"]
+
+    subgraph Presentation["Presentation Layer (FastAPI)"]
+        REST["REST Routers (/chat, /memory, /voice, /health)"]
+        WS["WebSockets (/ws/chat, /ws/wake)"]
+    end
+
+    subgraph Application["Application Layer (0 external imports)"]
+        UC["ProcessChatUseCase / ManageMemoryUseCase"]
+        SR["SkillRouter (Intent + Account Scope)"]
+        MR["MemoryRelevanceSelector + MemoryExtractor"]
+        PC["PendingConfirmationStore"]
+    end
+
+    subgraph Domain["Domain Layer (0 external imports)"]
+        ENT["Entities (MemoryFact, LlmRateLimitInfo, AgentEvent)"]
+        PORTS["Ports (LLMProvider, Repositories, Skills, TTS)"]
+    end
+
+    subgraph Infrastructure["Infrastructure Layer (Adapters)"]
+        LLM["Groq OpenAI-Compatible / Gemini / Fallback"]
+        MCP["MCP Bridge (Gmail Multi-Account, GitHub MCP)"]
+        DB["SQLAlchemy Async (PostgreSQL / SQLite)"]
+        VOICE["Whisper STT / ElevenLabs + Edge-TTS / Vosk"]
+        TOOLS["Local Tools (Dev Console, Git Local, Screen Vision, OS)"]
+    end
+
+    HUD <--> REST
+    HUD <--> WS
+    REST --> UC
+    WS --> UC
+    UC --> SR
+    UC --> MR
+    UC --> PC
+    UC --> PORTS
+    SR --> ENT
+    MR --> ENT
+    LLM -.-> PORTS
+    MCP -.-> PORTS
+    DB -.-> PORTS
+    VOICE -.-> PORTS
+    TOOLS -.-> PORTS
 ```
-presentation/  ──▶  application/  ──▶  domain/
-infrastructure/ ────────────────────▶  domain/
-```
-
-- **`app/domain/`**: entidades puras (`conversation`, `memory`, `events`, `confirmation`), excepciones de dominio y puertos/interfaces (`LLMProviderPort`, `ConversationRepositoryPort`, `MemoryRepositoryPort`, `SkillRegistryPort`, `TTSProviderPort`, `ConfirmationStorePort`).
-- **`app/application/`**: casos de uso (`ProcessChatUseCase`, `GetSessionHistoryUseCase`, `ManageMemoryUseCase`, `SynthesizeSpeechUseCase`) y DTOs. Orquesta caché de lectura, guardrails de destinatarios y flujo de confirmación por voz sin acoplarse a frameworks.
-- **`app/infrastructure/`**: implementaciones concretas (adaptadores Groq/Gemini/Fallback, Groq Whisper, Edge TTS, puente MCP, repositorios SQLAlchemy Async, cliente Telegram, skills y configuración Pydantic).
-- **`app/presentation/`**: routers FastAPI (REST + WebSocket), esquemas Pydantic e inyección de dependencias (`dependencies.py`).
-
-> **Regla estricta de pureza:** `app/domain/` y `app/application/` mantienen **0 imports externos** (solo biblioteca estándar de Python y módulos internos permitidos), verificable automáticamente mediante análisis AST.
-
-### Patrones y Metodología de Trabajo
-
-- **Patrones aplicados:** Puertos y Adaptadores, Casos de Uso, Inyección de Dependencias en FastAPI, Chain of Responsibility / Fallback para LLMs y pruebas unitarias aisladas con dobles en memoria (sin consumir APIs reales).
-- **Flujo de desarrollo:** trabajo incremental por fases y lotes acotados, aislando cambios en ramas `feature/*` → `deployment` → `master`, validando pureza AST y batería de tests unitarios antes de cada integración.
 
 ---
 
-## 3. Stack Tecnológico y Herramientas
+## 4. Stack Tecnológico
 
-| Categoría | Tecnología | Propósito |
+| Capa | Tecnología | Rol en el sistema |
 | --- | --- | --- |
-| Lenguaje | Python 3.12 | Runtime principal del backend |
-| Framework Web / API | FastAPI `0.165.1` + Uvicorn `0.55.0` | API REST, WebSocket `/ws/chat` y documentación OpenAPI |
-| Configuración | Pydantic Settings `2.16.4` + `python-dotenv` | Carga y validación tipada de variables `.env` |
-| Cliente HTTP Async | `httpx` `0.29.0` | Llamadas asíncronas a Groq, Groq Whisper, Tavily y Telegram |
-| Proveedor LLM Respaldo | `google-genai` `3.7.0` | Adaptador opcional para Gemini (`ENABLE_GEMINI_FALLBACK=true`) |
-| Síntesis de Voz (TTS) | `edge-tts` `7.4.2` | Generación de audio neuronal en español |
-| Persistencia | SQLAlchemy Async `2.1.9` + `asyncpg` `0.32.0` | ORM asíncrono contra PostgreSQL (Neon o local) |
-| Migraciones | Alembic `1.20.1` | Versionado y migración de esquema de base de datos |
-| Herramientas Externas | `mcp` `2.3.0` + Node.js (`npx`) | Puente Model Context Protocol (`stdio`) para Gmail |
-| Pruebas | `unittest` (stdlib) + `httpx.ASGITransport` | Pruebas unitarias rápidas y aisladas sin APIs externas |
+| **API & Tiempo Real** | Python 3.12+, FastAPI `0.165.1`, Uvicorn `0.55.0` | Endpoints REST, OpenAPI y canales WebSocket (`/ws/chat`, `/ws/wake`) |
+| **LLM & Orquestación** | `httpx` `0.29.0`, `google-genai` `3.7.0`, Pydantic Settings `2.16.4` | Cliente async Groq (OpenAI-compatible), respaldo Gemini, fallback y telemetría TPM |
+| **MCP & Automatización** | `mcp` `2.3.0`, Node.js (`npx`), `mss` `10.2.0`, `Pillow` `13.0.0` | Puente MCP `stdio` (Gmail multi-cuenta, GitHub MCP), consola CLI, Git local y visión de pantalla |
+| **Persistencia** | SQLAlchemy Async `2.1.9`, `asyncpg` `0.32.0`, Alembic `1.20.1` | Sesiones, historial y memoria a largo plazo con `is_pinned` en PostgreSQL (Neon) / SQLite |
+| **Voz & Audio** | Groq Whisper, ElevenLabs API, `edge-tts` `7.4.2`, `vosk` `0.3.45` | STT de baja latencia, TTS híbrido con fallback y detección local de wake word |
+| **Testing & Calidad** | `unittest` (stdlib), `httpx.ASGITransport`, verificación `ast` | 114 tests unitarios aislados (sin APIs reales) y chequeo estricto de capas |
 
 ---
 
-## 4. Estructura del Proyecto
+## 5. Estructura del Proyecto
 
 ```text
 GENESIS_BACKEND/
-├── alembic/                         # Migraciones de base de datos (Alembic)
-│   ├── versions/
-│   │   └── 74ba5c638fc6_initial_tables.py
-│   └── env.py
+├── alembic/                            # Migraciones de esquema (Alembic)
 ├── app/
-│   ├── domain/                      # Capa pura (0 imports externos)
-│   │   ├── entities/                # confirmation, conversation, events, memory
-│   │   ├── ports/                   # confirmation, llm, repositories, skills, tts
+│   ├── domain/                         # Capa pura (0 imports externos)
+│   │   ├── entities/                   # conversation, memory, events, confirmation, rate_limit
+│   │   ├── ports/                      # llm, repositories, skills, tts, confirmation
 │   │   └── exceptions.py
-│   ├── application/                 # Casos de uso y DTOs (0 imports externos)
-│   │   ├── dto/
-│   │   │   └── chat_dto.py
-│   │   └── use_cases/               # process_chat, manage_memory, get_session_history, synthesize_speech
-│   ├── infrastructure/              # Adaptadores externos e integraciones
-│   │   ├── channels/                # telegram_client.py
-│   │   ├── config/                  # settings.py, prompts.py
-│   │   ├── confirmations/           # in_memory_store.py
-│   │   ├── llm/                     # openai_compatible_adapter, gemini_adapter, fallback_adapter
-│   │   ├── mcp/                     # bridge.py, config.py, mcp_tool_skill.py
-│   │   ├── persistence/sqlalchemy/  # database.py, models.py, repositories.py
-│   │   ├── skills/                  # registry, web_search, memory, system_info, local_pc, sandbox_fs
-│   │   ├── tts/                     # edge_tts_adapter.py
-│   │   └── voice/                   # groq_whisper_service.py
-│   ├── presentation/api/            # Capa HTTP y WebSocket (FastAPI)
-│   │   ├── routers/                 # chat, health, memory, telegram, voice, ws
-│   │   ├── schemas/                 # chat, memory, telegram, voice, ws_events
-│   │   └── dependencies.py
-│   └── main.py                      # Entrypoint FastAPI, lifespan MCP y CORS
-├── tests/                           # Pruebas unitarias aisladas
-│   ├── test_human_confirmation.py
-│   ├── test_local_pc_skills.py
-│   ├── test_sandbox_fs_skills.py
-│   ├── test_tool_cache_and_fallback.py
-│   └── test_voice_transcribe.py
-├── .env.example                     # Plantilla segura de variables de entorno
+│   ├── application/                    # Casos de uso y servicios puros (0 imports externos)
+│   │   ├── dto/                        # chat_dto.py
+│   │   ├── services/                   # skill_router, memory_relevance, memory_extractor, pending_confirmation
+│   │   └── use_cases/                  # process_chat, manage_memory, get_session_history, synthesize_speech
+│   ├── infrastructure/                 # Adaptadores externos y configuración
+│   │   ├── channels/                   # Cliente webhook de Telegram
+│   │   ├── config/                     # settings.py, prompts.py
+│   │   ├── confirmations/              # Almacén en memoria de confirmaciones
+│   │   ├── llm/                        # openai_compatible_adapter, gemini_adapter, fallback_adapter
+│   │   ├── mcp/                        # bridge.py, config.py, mcp_tool_skill.py
+│   │   ├── persistence/sqlalchemy/     # database.py, models.py, repositories.py
+│   │   ├── skills/                     # Registro de skills y utilidades core/web/memoria
+│   │   ├── tools/                      # dev_console, cli_job_manager, git_local, screen_vision, os_files, browser_media
+│   │   ├── tts/                        # elevenlabs_tts_adapter, edge_tts_adapter, fallback_tts_adapter
+│   │   └── voice/                      # groq_whisper_service, wake_word_service
+│   ├── presentation/api/               # Capa HTTP y WebSocket (FastAPI)
+│   │   ├── routers/                    # chat, ws, wake_ws, memory, voice, health, telegram
+│   │   ├── schemas/                    # Esquemas Pydantic de entrada/salida
+│   │   └── dependencies.py             # Composición e inyección de dependencias
+│   └── main.py                         # Entrypoint FastAPI, lifespan MCP/DB y CORS
+├── tests/                              # 114 pruebas unitarias aisladas (unittest)
+├── .env.example                        # Plantilla segura de variables de entorno
+├── mcp_servers.example.json            # Plantilla multi-cuenta de servidores MCP
+├── requirements.txt
 ├── alembic.ini
 ├── Dockerfile
-├── mcp_servers.example.json         # Plantilla de configuración MCP
-├── render.yaml
-└── requirements.txt
+└── render.yaml
 ```
 
 ---
 
-## 5. Requisitos Previos e Instalación Paso a Paso
+## 6. Endpoints Principales y WebSockets
 
-### Requisitos
+| Protocolo / Método | Ruta | Propósito |
+| --- | --- | --- |
+| `GET` | `/` | Estado básico del servicio y acceso a `/docs` |
+| `GET` | `/health` | Estado de salud, versión y entorno activo |
+| `WS` | `/ws/chat` | Canal bidireccional en tiempo real: estados, skills, confirmaciones, respuestas y eventos `rate_limit` |
+| `WS` | `/ws/wake` | Detección local de palabra clave por streaming de audio PCM (Vosk) |
+| `POST` | `/chat` | Procesamiento conversacional REST (incluye `tools_used` y `rate_limit` opcional) |
+| `GET` | `/chat/sessions/{session_id}/history` | Historial cronológico de mensajes de una sesión |
+| `GET` / `POST` | `/memory` | Listar y crear/actualizar recuerdos persistentes (soporta `is_pinned`) |
+| `PATCH` | `/memory/{key}/pin` | Fijar o desfijar un recuerdo prioritario (`{"is_pinned": true\|false}`) |
+| `DELETE` | `/memory/{fact_id}` | Eliminar un recuerdo por ID |
+| `POST` | `/api/voice/transcribe` | Transcripción de audio (`multipart/form-data`, máx. 10 MB) con Groq Whisper |
+| `GET` | `/voice/voices` | Catálogo de voces neuronales disponibles |
+| `POST` | `/voice/speak` | Síntesis de texto a audio (ElevenLabs con fallback a Edge-TTS) |
+| `POST` | `/telegram/webhook` | Webhook opcional para canal Telegram con validación de secreto |
+
+---
+
+## 7. Guía Rápida de Instalación y Ejecución (Quickstart)
+
+### Prerrequisitos
 - **Python 3.12+**
-- **PostgreSQL** (recomendado: instancia gratuita en [Neon](https://neon.tech/) o PostgreSQL local)
-- **Node.js 18+ / `npx`** *(opcional, necesario solo si activas el servidor MCP de Gmail en `GENESIS_MODE=local`)*
-- Cuenta y API Key de **Groq** (`console.groq.com`)
+- **Node.js 18+ / `npx`** *(necesario solo si habilitas servidores MCP `stdio` en `GENESIS_MODE=local`)*
+- **PostgreSQL** (ej. [Neon](https://neon.tech/) o instancia local) y una API Key de **Groq**
 
-### Instalación
+### Pasos
 
-1. **Clonar el repositorio y entrar al directorio:**
+1. **Clonar el repositorio y crear el entorno virtual:**
    ```bash
    git clone <url-del-repositorio>
    cd GENESIS_BACKEND
+   python -m venv venv
    ```
+   Activar el entorno virtual:
+   - **Windows (PowerShell):** `.\venv\Scripts\Activate.ps1`
+   - **Linux / macOS:** `source venv/bin/activate`
 
-2. **Crear y activar el entorno virtual (`venv`):**
-
-   - **Windows (PowerShell):**
-     ```powershell
-     python -m venv venv
-     .\venv\Scripts\Activate.ps1
-     ```
-   - **Linux / macOS:**
-     ```bash
-     python3 -m venv venv
-     source venv/bin/activate
-     ```
-
-3. **Instalar dependencias:**
+2. **Instalar dependencias:**
    ```bash
    pip install -r requirements.txt
    ```
 
-4. **Crear tu archivo de entorno `.env`:**
+3. **Configurar variables de entorno:**
    ```bash
    cp .env.example .env
    ```
-   *(En PowerShell: `Copy-Item .env.example .env`)* y completa al menos `DATABASE_URL` y `GROQ_API_KEY`.
+   *(En PowerShell: `Copy-Item .env.example .env`)*
+   Completa al menos `DATABASE_URL` y `GROQ_API_KEY`. Consulta `.env.example` para opciones avanzadas (`GROQ_FALLBACK_MODELS`, `MEMORY_MAX_CONTEXT_ITEMS`, `MEMORY_MAX_CONTEXT_CHARS`, `TTS_PROVIDER`, `GITHUB_MCP_*`).
 
-5. **Aplicar migraciones de base de datos:**
-   ```bash
-   alembic upgrade head
-   ```
-
----
-
-## 6. Configuración (`.env` y MCP)
-
-### Variables de Entorno (`.env.example`)
-
-| Variable | Requerida | Valor por defecto | Descripción |
-| --- | --- | --- | --- |
-| `APP_NAME` | No | `GENESIS` | Nombre del servicio y logger principal |
-| `APP_VERSION` | No | `0.1.0` | Versión expuesta en `/health` y OpenAPI |
-| `ENVIRONMENT` | No | `development` | Entorno (`development` \| `production`) |
-| `GENESIS_MODE` | No | `local` | `local` habilita MCP stdio y skills de escritorio; `cloud` los desactiva |
-| `DEBUG` | No | `true` | Nivel de logging (`DEBUG` si `true`, `INFO` si `false`) |
-| `CORS_ORIGINS` | No | `http://localhost:5173,http://localhost:3000` | Orígenes web permitidos (los orígenes de Tauri se agregan automáticamente) |
-| `DATABASE_URL` | **Sí** | `""` | URL PostgreSQL (`postgresql://user:pass@host/db?sslmode=require`) |
-| `LLM_PROVIDER` | No | `groq` | Proveedor principal (`groq` \| `gemini`) |
-| `GROQ_API_KEY` | **Sí** | `""` | API Key de Groq (`gsk_tu_api_key`), usada también por Groq Whisper |
-| `GROQ_BASE_URL` | No | `https://api.groq.com/openai/v1` | Endpoint base OpenAI-compatible de Groq |
-| `GROQ_MODEL` | No | `openai/gpt-oss-120b` | Modelo principal en Groq |
-| `GROQ_FALLBACK_MODELS` | No | `openai/gpt-oss-20b` | Modelos de respaldo en Groq separados por coma |
-| `GROQ_TIMEOUT_SECONDS` | No | `18.0` | Timeout HTTP por petición a Groq |
-| `ENABLE_GEMINI_FALLBACK` | No | `false` | `true` + `GEMINI_API_KEY` habilita Gemini como respaldo opcional (ideal en plan pago) |
-| `GEMINI_API_KEY` | No | `""` | API Key de Google AI Studio (opcional) |
-| `GEMINI_MODEL` | No | `gemini-4-hydrogen` | Modelo Gemini de respaldo |
-| `GEMINI_FALLBACK_MODELS` | No | `""` | Respaldos adicionales de Gemini (vacío por defecto) |
-| `GEMINI_TIMEOUT_SECONDS` | No | `18.0` | Timeout HTTP para Gemini |
-| `TTS_VOICE` | No | `es-CO-SalomeNeural` | Voz neuronal por defecto para Edge TTS |
-| `TTS_RATE` | No | `+0%` | Ajuste de velocidad de habla |
-| `TTS_PITCH` | No | `+0Hz` | Ajuste de tono de voz |
-| `TAVILY_API_KEY` | No | `""` | API Key de Tavily; si se deja vacía usa DuckDuckGo gratis |
-| `WEB_SEARCH_TIMEOUT_SECONDS` | No | `8.0` | Timeout para `web_search` |
-| `MCP_ENABLED` | No | `true` | Habilita el puente MCP al arrancar en modo `local` |
-| `MCP_CONFIG_PATH` | No | `mcp_servers.json` | Ruta al archivo local de configuración MCP |
-| `MCP_TIMEOUT_SECONDS` | No | `15.0` | Timeout por herramienta MCP (30.0 s por defecto interno en `settings.py`) |
-| `MCP_MAX_RESULT_CHARS` | No | `1800` | Límite de caracteres devueltos por herramientas MCP |
-| `GMAIL_SELF_EMAIL` | No | `""` | Cuenta Gmail conectada (ej. `tu-correo@gmail.com`) para evitar autoenvíos al responder |
-| `TELEGRAM_BOT_TOKEN` | No | `""` | Token de `@BotFather` (opcional) |
-| `TELEGRAM_WEBHOOK_SECRET` | No | `""` | Secreto de verificación del header del webhook |
-| `TELEGRAM_ALLOWED_CHAT_IDS` | No | `""` | Lista de `chat_id` autorizados separados por coma |
-
-### Configuración de MCP y Gmail (`mcp_servers.json`)
-
-1. Copia la plantilla incluida en el repositorio:
+4. **Configurar servidores MCP (opcional, modo `local`):**
    ```bash
    cp mcp_servers.example.json mcp_servers.json
    ```
-2. Coloca tus credenciales OAuth de Google Cloud dentro de una carpeta local `secrets/` (ignorada por Git), por ejemplo:
-   - `secrets/gcp-oauth.keys.json`
-   - `secrets/gmail-credentials.json`
-3. Ajusta las rutas en `mcp_servers.json` y define `GMAIL_SELF_EMAIL=tu-correo@gmail.com` en `.env`.
-4. Mantén en `confirmation_required_tools` las acciones destructivas (`["delete_email", "batch_delete_emails"]`) para exigir confirmación explícita por voz antes de borrar correos.
+   Para conectar una o más cuentas de Gmail con tokens aislados:
+   - Coloca el archivo OAuth descargado de Google Cloud en `secrets/gcp-oauth.keys.json` *(directorio ignorado por Git)*.
+   - Autentica cada alias apuntando a un archivo de token distinto:
+     ```powershell
+     $env:GMAIL_OAUTH_PATH="secrets/gcp-oauth.keys.json"
+     $env:GMAIL_CREDENTIALS_PATH="secrets/gmail_personal_token.json"
+     npx -y @gongrzhe/server-gmail-autoauth-mcp auth
+     ```
+   - Activa `"enabled": true` en el alias correspondiente dentro de `mcp_servers.json`.
+
+5. **Aplicar migraciones y levantar el servidor:**
+   ```bash
+   alembic upgrade head
+   uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+   ```
+   - Swagger UI: `http://127.0.0.1:8000/docs`
+   - Health check: `http://127.0.0.1:8000/health`
+
+> **Manual completo de configuración:** consulta [GUIA_DE_USO.md](./GUIA_DE_USO.md) para ver los modos `local`/`cloud`, perfiles de rendimiento según tu proveedor LLM (Free Tier vs. modelos pagos), configuración paso a paso de MCP (Gmail multi-cuenta y GitHub), skills, memoria y voz.
 
 ---
 
-## 7. Ejecución en Local y Endpoints Principales
+## 8. Calidad de Código, Tests y Verificación AST
 
-Levanta el servidor de desarrollo con `uvicorn`:
+### Suite completa de tests unitarios (114 tests)
+Las pruebas se ejecutan de forma aislada sin consumir APIs externas:
 
 ```bash
-uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+python -m unittest discover -s tests -v
+```
+*(En Windows con venv sin activar: `.\venv\Scripts\python.exe -m unittest discover -s tests -v`)*
+
+### Verificador AST de pureza Clean Architecture
+Valida que `app/domain/` y `app/application/` tengan **0 imports externos** y no dependan de `app.infrastructure` ni `app.presentation`:
+
+```bash
+python -c "import ast, pathlib, sys; std=set(sys.stdlib_module_names); bad=[(str(p), m) for r in ('app/domain','app/application') for p in pathlib.Path(r).rglob('*.py') for n in ast.walk(ast.parse(p.read_text(encoding='utf-8'))) for m in ([a.name for a in n.names] if isinstance(n, ast.Import) else ([n.module] if isinstance(n, ast.ImportFrom) and n.level==0 and n.module else [])) if (m.split('.')[0] not in std and m.split('.')[0] != 'app') or m.startswith(('app.infrastructure','app.presentation'))]; print('AST_VIOLATIONS:', len(bad), bad); assert not bad"
 ```
 
-- **Documentación interactiva (Swagger UI):** `http://127.0.0.1:8000/docs`
-- **Verificación rápida:** `http://127.0.0.1:8000/health`
-
-### Endpoints Registrados
-
-| Método / Protocolo | Ruta | Descripción |
-| --- | --- | --- |
-| `GET` | `/` | Estado básico del servicio y enlace a `/docs` |
-| `GET` | `/health` | Telemetría de estado, versión y entorno |
-| `POST` | `/chat` | Envío de mensaje conversacional por HTTP REST |
-| `GET` | `/chat/sessions/{session_id}/history` | Historial de mensajes de una sesión |
-| `WS` | `/ws/chat` | Canal bidireccional en tiempo real (estados, skills, confirmaciones y respuestas) |
-| `POST` | `/api/voice/transcribe` | Transcripción de audio (`multipart/form-data`) con Groq Whisper |
-| `GET` | `/voice/voices` | Catálogo de voces disponibles para TTS |
-| `POST` | `/voice/speak` | Síntesis de texto a audio MP3 (Edge TTS) |
-| `GET` / `POST` | `/memory` | Listar y guardar hechos de memoria a largo plazo |
-| `DELETE` | `/memory/{fact_id}` | Eliminar un hecho de memoria por ID |
-| `POST` | `/telegram/webhook` | Webhook opcional para integración con Telegram |
+### Seguridad y manejo de secretos
+`.gitignore` excluye explícitamente `.env`, `secrets/`, `credentials/`, `mcp_servers.json`, `*.keys.json`, `client_secret*.json` y `*token*.json`. Nunca subas tokens OAuth ni claves API al control de versiones.
 
 ---
 
-## 8. Pruebas y Verificación de Calidad
+## 9. Roadmap
 
-### Ejecutar la Suite de Tests Unitarios
-
-Las pruebas corren con `unittest` dentro del `venv`, sin consumir APIs externas ni requerir base de datos activa:
-
-- **Windows (PowerShell):**
-  ```powershell
-  .\venv\Scripts\python.exe -m unittest discover -s tests -v
-  ```
-- **Linux / macOS:**
-  ```bash
-  ./venv/bin/python -m unittest discover -s tests -v
-  ```
-
-### Verificación AST de Pureza de Dependencias
-
-Confirma que `app/domain/` y `app/application/` mantienen **0 imports externos** ni referencias a `infrastructure` o `presentation`:
-
-```powershell
-@'
-import ast, pathlib, sys
-
-STDLIB = set(sys.stdlib_module_names)
-FORBIDDEN = []
-for root in ("app/domain", "app/application"):
-    for py_file in pathlib.Path(root).rglob("*.py"):
-        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    top = alias.name.split(".")[0]
-                    if top not in STDLIB and top != "app":
-                        FORBIDDEN.append((str(py_file), alias.name))
-            elif isinstance(node, ast.ImportFrom):
-                if node.level == 0 and node.module:
-                    top = node.module.split(".")[0]
-                    if top not in STDLIB and top != "app":
-                        FORBIDDEN.append((str(py_file), node.module))
-                    elif node.module.startswith(("app.infrastructure", "app.presentation")):
-                        FORBIDDEN.append((str(py_file), node.module))
-
-print("AST_FORBIDDEN_COUNT:", len(FORBIDDEN))
-assert not FORBIDDEN, f"Imports prohibidos detectados: {FORBIDDEN}"
-'@ | .\venv\Scripts\python.exe -
-```
-
----
-
-## 9. Seguridad y Contribución (Preparación Open Source)
-
-### Archivos que NUNCA deben subirse al repositorio
-Asegúrate de mantener en `.gitignore` y fuera del historial de Git:
-- `.env` (API keys de Groq, Gemini, Tavily, Telegram y credenciales `DATABASE_URL`)
-- `secrets/` (credenciales OAuth `gcp-oauth.keys.json`, tokens `gmail-credentials.json`)
-- `mcp_servers.json` (usa `mcp_servers.example.json` como plantilla versionada)
-- Bases de datos locales (`*.db`, `*.sqlite*`), carpetas `venv/` y cachés `__pycache__/`
-
-### Estado del Proyecto
-**GÉNESIS Backend** se encuentra en desarrollo activo y preparado para evolucionar como proyecto Open Source. Las contribuciones deben respetar la separación de capas de Clean Architecture (0 imports externos en `domain/` y `application/`) e incluir pruebas unitarias aisladas antes de abrir un Pull Request.
+- **CI/CD con GitHub Actions:** ejecutar automáticamente la verificación AST y la suite `unittest` en cada Pull Request hacia `deployment` y `master`.
+- **Linting y tipado estático automatizado:** integrar `ruff` y `mypy` en el flujo de CI y pre-commit.
+- **Empaquetado Docker optimizado:** imagen multi-stage ligera lista para despliegue reproducible en modo `cloud`.
+- **Demo pública interactiva:** despliegue cloud de solo lectura conectado a `GENESIS_FRONTEND` junto con grabación de demo en video/GIF.

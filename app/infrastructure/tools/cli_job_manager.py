@@ -7,11 +7,38 @@ from datetime import datetime
 import logging
 from pathlib import Path
 import re
+import subprocess
 import sys
 import time
 from typing import Any
 
 logger = logging.getLogger("GENESIS.dev.cli_jobs")
+
+
+def get_git_status_short(project_path: str) -> str:
+    """Devuelve un resumen compacto de `git status --short` en project_path."""
+    if not (Path(project_path) / ".git").exists():
+        return "no es repo git"
+    try:
+        completed = subprocess.run(
+            ["git", "status", "--short"],
+            cwd=project_path,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except Exception:
+        return "git no disponible"
+    if completed.returncode != 0:
+        return "no es repo git"
+    lines = [ln.strip() for ln in (completed.stdout or "").splitlines() if ln.strip()]
+    if not lines:
+        return "sin cambios"
+    preview = ", ".join(lines[:10])
+    if len(lines) > 10:
+        preview += f" (+{len(lines) - 10} más)"
+    return preview
 
 REPORT_FILENAME = "GENESIS_ULTIMO_INFORME.md"
 SUMMARIZER_MAX_OUTPUT_CHARS = 2500
@@ -334,6 +361,17 @@ class CliJobManager:
             else:
                 job.report_path = str(Path(job.project_path) / REPORT_FILENAME)
 
+            git_changes = await asyncio.to_thread(get_git_status_short, job.project_path)
+            logger.info(
+                "CLI job finalizado | job_id=%s | status=%s | returncode=%s | duration=%.1fs | cwd=%s | git_changes=%s",
+                job.job_id,
+                job.status,
+                job.exit_code,
+                job.duration_seconds or 0.0,
+                job.project_path,
+                git_changes,
+            )
+
             await self._notify_listeners(job)
 
         job.task = asyncio.create_task(_run_and_finalize(), name=f"cli-{job_id}")
@@ -387,6 +425,16 @@ class CliJobManager:
                 )
         else:
             job.report_path = str(Path(project_path) / REPORT_FILENAME)
+        git_changes = await asyncio.to_thread(get_git_status_short, job.project_path)
+        logger.info(
+            "CLI job finalizado | job_id=%s | status=%s | returncode=%s | duration=%.1fs | cwd=%s | git_changes=%s",
+            job.job_id,
+            job.status,
+            job.exit_code,
+            job.duration_seconds or 0.0,
+            job.project_path,
+            git_changes,
+        )
         self._jobs[job_id] = job
         self._job_order.append(job_id)
         return job
