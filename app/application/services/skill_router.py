@@ -29,9 +29,10 @@ _BROWSER_MEDIA_TOOLS: frozenset[str] = frozenset(
         "browser_open_url",
         "browser_play_youtube",
         "open_url",
-        "open_application",
     }
 )
+
+_LOCAL_APPS_TOOLS: frozenset[str] = frozenset({"open_application"})
 
 _WEB_SEARCH_TOOLS: frozenset[str] = frozenset({"web_search"})
 
@@ -119,6 +120,73 @@ _BROWSER_MEDIA_KEYWORDS: tuple[str, ...] = (
     ".com",
     ".org",
     ".net",
+)
+
+_LOCAL_APPS_KEYWORDS: tuple[str, ...] = (
+    "abre cmd",
+    "abrir cmd",
+    "abre el cmd",
+    "abrir el cmd",
+    "abre simbolo del sistema",
+    "abrir simbolo del sistema",
+    "abre una terminal",
+    "abrir una terminal",
+    "abrir terminal",
+    "abre terminal",
+    "abre la terminal",
+    "abre powershell",
+    "abrir powershell",
+    "abre la consola",
+    "abrir la consola",
+    "abre consola",
+    "abrir consola",
+    "lanza una consola",
+    "lanza consola",
+    "lanza terminal",
+    "lanza cmd",
+    "lanza powershell",
+    "inicia cmd",
+    "inicia powershell",
+    "inicia terminal",
+    "abre vscode",
+    "abrir vscode",
+    "abre vs code",
+    "abrir vs code",
+    "abre visual studio",
+    "abre spotify",
+    "abrir spotify",
+    "abre calculadora",
+    "abrir calculadora",
+    "abre bloc",
+    "abrir bloc",
+    "abre explorador",
+    "abrir explorador",
+    "abre aplicacion",
+    "abrir aplicacion",
+)
+
+_DEV_EXECUTION_SIGNALS: tuple[str, ...] = (
+    "ejecuta ",
+    "corre ",
+    "comando",
+    "comandos",
+    "pytest",
+    "unittest",
+    "npm",
+    "cargo",
+    "build",
+    "compila",
+    "agente",
+    "gemini",
+    "agy",
+    "ag ",
+    "prompt",
+    "prom.md",
+    "pron.md",
+    "job",
+    "informe",
+    "reporte",
+    "git ",
 )
 
 _WEB_SEARCH_KEYWORDS: tuple[str, ...] = (
@@ -415,6 +483,8 @@ def classify_tool_group(tool_name: str) -> str:
         return "os_files"
     if name in _BROWSER_MEDIA_TOOLS:
         return "browser_media"
+    if name in _LOCAL_APPS_TOOLS:
+        return "local_apps"
     if name in _WEB_SEARCH_TOOLS:
         return "web_search"
     if name in _DEV_CONSOLE_TOOLS:
@@ -465,6 +535,10 @@ def select_tools_with_groups(
     if _matches_any(combined_norm, _BROWSER_MEDIA_KEYWORDS):
         active_groups.add("browser_media")
 
+    local_apps_explicit = _matches_any(user_norm, _LOCAL_APPS_KEYWORDS)
+    if local_apps_explicit or _matches_any(combined_norm, _LOCAL_APPS_KEYWORDS):
+        active_groups.add("local_apps")
+
     if _matches_any(combined_norm, _DEV_CONSOLE_KEYWORDS):
         active_groups.add("dev_console")
 
@@ -497,6 +571,7 @@ def select_tools_with_groups(
                 "mcp_github",
                 "os_files",
                 "browser_media",
+                "local_apps",
                 "dev_console",
                 "git_local",
                 "screen_vision",
@@ -505,6 +580,13 @@ def select_tools_with_groups(
     )
     if _matches_any(combined_norm, _WEB_SEARCH_KEYWORDS) or not specific_activated:
         active_groups.add("web_search")
+
+    # Si el usuario pide explícitamente abrir una terminal/app visual sin pedir ejecución headless,
+    # aislar dev_console para evitar ambigüedad con dev_run_command y ahorrar TPM.
+    if local_apps_explicit and not _matches_any(user_norm, _DEV_EXECUTION_SIGNALS):
+        active_groups.discard("dev_console")
+        if not _matches_any(user_norm, _GMAIL_EXPLICIT_WEB_SIGNALS):
+            active_groups.discard("web_search")
 
     # Dieta estricta de TPM en turnos de Gmail:
     # evita arrastrar web_search o dev_console por palabras ambiguas ("busca", "hoy", "resumen", "error")
@@ -534,6 +616,10 @@ def select_tools_with_groups(
             user_norm, _GMAIL_EXPLICIT_WEB_SIGNALS
         ):
             active_groups.discard("web_search")
+
+    # Prioridad explícita de local_apps frente a cualquier dieta heredada de turnos previos
+    if local_apps_explicit:
+        active_groups.add("local_apps")
 
     if has_pending_confirmation:
         active_groups.update({"gmail", "os_files", "dev_console"})

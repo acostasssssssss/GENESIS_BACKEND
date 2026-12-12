@@ -1,34 +1,52 @@
-# ROL Y OBJETO DE LA TAREA
-Actúa como un Staff Backend Engineer y Technical Writer especialista en asistentes de IA y documentación Open Source.
-Trabajarás en el repositorio actual (`GENESIS_BACKEND`).
+crear hazlo_tuyo.md
+# Hazlo tuyo: cómo adaptar GÉNESIS a tu día a día
 
-Tu objetivo es **crear el archivo `GUIA_DE_USO.md` en la raíz del proyecto** (`./GUIA_DE_USO.md`) para complementar el `README.md`. Mientras el `README.md` presenta qué es el proyecto y su arquitectura, `GUIA_DE_USO.md` debe servir como manual práctico para que cualquier desarrollador pueda configurar, ajustar y usar GÉNESIS al máximo según sus propios modelos, APIs y necesidades.
+GÉNESIS no nació como un producto cerrado ni como un asistente "talla única". Es una base abierta pensada para que la moldees a tu flujo de trabajo, tus herramientas y tu forma de programar o trabajar.
 
-# INSTRUCCIÓN CRÍTICA DE EJECUCIÓN
-- **DEBES CREAR Y ESCRIBIR el archivo `GUIA_DE_USO.md` directamente en disco** usando tus herramientas de escritura de archivos. NO te limites a imprimir el contenido en consola.
-- **100% basado en el código real:** Antes de escribir, inspecciona:
-  - `.env.example` y `app/infrastructure/config/settings.py`
-  - `mcp_servers.example.json` y `app/infrastructure/mcp/`
-  - `app/infrastructure/skills/` (todas las skills reales: consola, PC local, filesystem/sandbox, búsqueda web, memoria, captura/pantalla/navegador, Gemini CLI, etc.)
-  - `app/application/services/skill_router.py` y `app/application/services/memory_relevance.py`
-  - `app/infrastructure/tts/` y `app/infrastructure/voice/`
-- **Sin secretos ni datos privados:** NO incluyas correos reales, claves API, tokens ni rutas absolutas con nombres de usuario personales (`C:\Users\carlos\...`). Usa siempre placeholders genéricos (`tu-correo@gmail.com`, `<RUTA_DEL_PROYECTO>`, `gsk_...`).
-- **NO modifiques código Python ni tests.** Solo crea `GUIA_DE_USO.md` (y opcionalmente agrega un enlace discreto hacia `./GUIA_DE_USO.md` en `README.md` si ya existe).
+Una vez que el proyecto esté corriendo en tu equipo, estos son los pasos recomendados para que deje de ser una demo genérica y empiece a ser **tu** asistente:
 
-# ESTRUCTURA OBLIGATORIA DE `GUIA_DE_USO.md`
+---
 
-## 1. Guía de Modos de Operación (`GENESIS_MODE`)
-- Explica claramente la diferencia entre `GENESIS_MODE=local` (habilita MCP por `stdio`, skills de escritorio, consola y control del PC) y `GENESIS_MODE=cloud` (desactiva automatizaciones locales peligrosas para despliegues remotos).
+## 1. Conéctale el cerebro que mejor se adapte a ti
+El potencial de GÉNESIS depende directamente del modelo de IA que le conectes.
 
-## 2. Referencia Práctica de Variables de Entorno (`.env`) y Ajuste por Modelo LLM
-- Agrupa y explica qué hace cada bloque de variables reales de `.env.example` / `settings.py` (LLM, memoria, MCP, voz, búsqueda web, Telegram).
-- **Sección clave — Perfiles de rendimiento según tu proveedor/plan de LLM:**
-  - **Perfil Ahorro / Free Tier (ej. Groq 8,000 TPM):** explica por qué vienen activos los recortes (`MEMORY_MAX_CONTEXT_ITEMS`, `MEMORY_MAX_CONTEXT_CHARS`, `MCP_MAX_RESULT_CHARS`, perfil estricto de herramientas en `SkillRouter` y cadena de fallback `GROQ_FALLBACK_MODELS`).
-  - **Perfil Alto Rendimiento / Modelos Pagos o con Mayor Contexto (ej. Gemini pago, OpenAI, Claude o Groq Dev/Paid):** indica exactamente qué variables subir o relajar en `.env` (aumentar `MEMORY_MAX_CONTEXT_CHARS`, `MEMORY_MAX_CONTEXT_ITEMS`, `MCP_MAX_RESULT_CHARS`, habilitar `ENABLE_GEMINI_FALLBACK=true` o cambiar `LLM_PROVIDER` / modelo principal) para que el asistente no se autolimite cuando hay cuota holgada.
+* **Para empezar sin costo:** Puedes arrancar con un modelo gratuito (como los de Groq) para probar la voz, las consultas rápidas y el flujo general.
+* **Para tareas más pesadas:** Si quieres que razone mejor, encadene varias herramientas o te ayude a auditar código a fondo, cámbiale el proveedor o el modelo desde tu `.env` (Gemini, OpenAI, DeepSeek o cualquier API compatible).
+* **Agentes externos:** Si usas agentes CLI en tu PC, puedes dejarlos conectados para que GÉNESIS los lance sobre tus proyectos cuando necesites trabajo pesado en código.
 
-## 3. Cómo Conectar y Configurar Servidores MCP (Paso a Paso)
-- **Gmail (Simple y Multi-Cuenta):**
-  - Cómo habilitar Gmail API y crear credenciales OAuth en Google Cloud Console (mencionando la diferencia entre modo *Testing* donde el token expira cada 7 días y *Producción*).
-  - Cómo aislar múltiples cuentas en `mcp_servers.json` (ej. `gmail_personal`, `gmail_trabajo`) compartiendo o separando `GMAIL_OAUTH_PATH` y aislando `GMAIL_CREDENTIALS_PATH`.
-  - Cómo autenticar cada cuenta con `npx -y @gongrzhe/server-gmail-autoauth-mcp auth` y cómo enseñar a GÉNESIS qué cuenta es cuál usando la Memoria fijada (`is_pinned`).
-  - Explicación del perfil estricto (allowlist de herramientas esenciales) y los guards de confirmación (`confirmation_required_tools`) para acciones destructivas.
+---
+
+## 2. Preséntate en la Memoria (enséñale quién eres)
+Un asistente sin contexto siempre responde genérico. Lo primero que vale la pena hacer al abrir el HUD es ir a la sección de **Memoria** (o decírselo directamente por voz) y contarle lo básico sobre ti:
+
+* **Quién eres y a qué te dedicas** (ej. desarrollador, estudiante, freelance, etc.) y cómo prefieres que te responda (breve, técnico, paso a paso).
+* **Tus proyectos activos:** Qué estás construyendo y qué stack usas en cada uno.
+* **Tus rutas locales** *(si lo usas en modo local)*: Dónde guardas tus repositorios, tu carpeta de trabajo o tus documentos frecuentes. Así, cuando le pidas abrir una terminal, PowerShell, CMD o VS Code en un proyecto específico, sabrá exactamente dónde ir.
+
+---
+
+## 3. Dale acceso a tus herramientas (conecta tus MCP)
+El verdadero salto de utilidad ocurre cuando GÉNESIS deja de ser solo un chat y se conecta a tu entorno mediante **MCP (Model Context Protocol)**:
+
+* Conecta tus cuentas de **Gmail** para resumir correos importantes sin abrir el navegador.
+* Conecta tu **GitHub** para consultar repositorios, issues o PRs directamente.
+* ¿Usas otras herramientas? Como el soporte MCP es estándar, puedes enchufar otros servidores (Notion, bases de datos, calendario, etc.) según lo que realmente uses cada semana.
+
+---
+
+## 4. Toca el código y crea tus propias Skills
+Todo el proyecto está bajo **licencia MIT** y estructurado con Clean Architecture precisamente para que puedas meterle mano sin miedo a romperlo todo:
+
+* **Crea nuevas skills:** Si hay una tarea repetitiva en tu PC o en tu trabajo (abrir un conjunto de apps, consultar una API interna, lanzar un script propio), agrégala como una nueva skill y regístrala en el router.
+* **Ajusta su personalidad:** Modifica el prompt del sistema para que hable con el tono, idioma o reglas que tú prefieras.
+* **Hazlo crecer:** Cambia la interfaz del HUD, suma telemetría, prueba voces nuevas o elimina lo que no necesites.
+
+---
+
+GÉNESIS es una base viva: pruébalo, rómpelo, mejóralo y adáptalo a tu beneficio. Si construyes algo útil encima o se te ocurre una mejora, siéntete libre de hacer un fork o abrir un Pull Request.
+
+
+Un detalle útil antes del commit
+Para que quien entre al repo sí vea este archivo, agrega una línea visible arriba en tu README.md (justo debajo de la introducción):
+
+> 💡 **¿Acabas de clonar el proyecto?** Lee [`HAZLO_TUYO.md`](./HAZLO_TUYO.md) para aprender cómo darle contexto en la memoria, cambiarle el cerebro y adaptarlo a tu propio flujo de trabajo.

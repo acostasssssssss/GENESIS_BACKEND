@@ -57,6 +57,11 @@ def _make_sample_tools() -> list[SkillDefinition]:
         "os_delete_path",
         "browser_open_url",
         "browser_play_youtube",
+        "open_application",
+        "dev_run_command",
+        "dev_run_cli_agent",
+        "dev_cli_job_status",
+        "dev_list_projects",
     ]
     return [
         SkillDefinition(name=n, description=n, parameters_schema={"type": "object"})
@@ -120,6 +125,61 @@ class TestSkillRouter(unittest.TestCase):
         names = {t.name for t in selected}
         self.assertIn("os_open_in_explorer", names)
         self.assertIn("os_create_folder", names)
+
+    def test_open_visual_terminal_routes_to_open_application_without_dev_console(self) -> None:
+        tools = _make_sample_tools()
+        for phrase in (
+            "abre una terminal normal",
+            "abre el cmd",
+            "abre powershell en C:\\proyectos",
+            "lanza una consola",
+        ):
+            selected = select_tools_for_turn(
+                user_message=phrase,
+                recent_messages=[],
+                all_tools=tools,
+            )
+            names = {t.name for t in selected}
+            self.assertIn("open_application", names, msg=f"Faltó open_application para: {phrase}")
+            self.assertNotIn("dev_run_command", names, msg=f"Arrastró dev_run_command para: {phrase}")
+
+    def test_open_visual_terminal_bypasses_gmail_and_cli_agent_diets(self) -> None:
+        tools = _make_sample_tools()
+        gmail_history = [
+            {"role": "user", "content": "revisa mis correos de gmail"},
+            {"role": "assistant", "content": "Tienes 2 correos nuevos."},
+        ]
+        sel_after_gmail = select_tools_for_turn(
+            user_message="abre el cmd",
+            recent_messages=gmail_history,
+            all_tools=tools,
+        )
+        self.assertIn("open_application", {t.name for t in sel_after_gmail})
+
+        cli_history = [
+            {"role": "user", "content": "ejecuta el agente gemini con prom.md"},
+            {"role": "assistant", "content": "Agente lanzado en segundo plano."},
+        ]
+        sel_after_cli = select_tools_for_turn(
+            user_message="abre una terminal en mi escritorio",
+            recent_messages=cli_history,
+            all_tools=tools,
+        )
+        self.assertIn("open_application", {t.name for t in sel_after_cli})
+
+    def test_explicit_project_execution_still_routes_to_dev_console(self) -> None:
+        tools = _make_sample_tools()
+        for phrase in (
+            "ejecuta pytest en el backend",
+            "corre git status en la consola del proyecto",
+        ):
+            selected = select_tools_for_turn(
+                user_message=phrase,
+                recent_messages=[],
+                all_tools=tools,
+            )
+            names = {t.name for t in selected}
+            self.assertIn("dev_run_command", names, msg=f"Faltó dev_run_command para: {phrase}")
 
 
 class TestOsFilesSkills(unittest.IsolatedAsyncioTestCase):

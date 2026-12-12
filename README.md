@@ -2,14 +2,23 @@
 
 > Backend conversacional y agente modular en tiempo real construido con **FastAPI**, **Clean Architecture verificada por AST**, **MCP multi-cuenta** (Gmail y GitHub), **memoria selectiva por relevancia** y **telemetría de cuota TPM en vivo**.
 
+> 💡 **¿Acabas de clonar el proyecto?** Lee [`HAZLO_TUYO.md`](./HAZLO_TUYO.md) para aprender cómo darle contexto en la memoria, cambiarle el cerebro y adaptarlo a tu propio flujo de trabajo.
+
 <p align="left">
   <img src="https://img.shields.io/badge/Python-3.12+-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.12+" />
   <img src="https://img.shields.io/badge/FastAPI-0.165-009688?style=flat-square&logo=fastapi&logoColor=white" alt="FastAPI 0.165" />
-  <img src="https://img.shields.io/badge/Clean%20Architecture-AST%20Verified-0EA5E9?style=flat-square" alt="Clean Architecture AST Verified" />
-  <img src="https://img.shields.io/badge/Tests-114%20Passing-22C55E?style=flat-square" alt="Tests 114 Passing" />
+  <img src="https://img.shields.io/badge/Clean%20Architecture-AST%20Verified-0EA5E9?style=flat-square&logoColor=white" alt="Clean Architecture AST Verified" />
+  <img src="https://img.shields.io/badge/Tests-120%20Passing-22C55E?style=flat-square" alt="Tests 120 Passing" />
   <img src="https://img.shields.io/badge/Protocol-MCP%20Ready-8B5CF6?style=flat-square" alt="MCP Ready" />
-  <img src="https://img.shields.io/badge/CI-GitHub%20Actions%20Planned-64748B?style=flat-square&logo=githubactions&logoColor=white" alt="CI Planned" />
+  <img src="https://img.shields.io/badge/Status-v0.1%20Active%20Development-F59E0B?style=flat-square" alt="v0.1 Active Development" />
 </p>
+
+> [!NOTE]
+> **Primera versión en desarrollo activo (`v0.1`) — Diseñado principalmente para ejecución local (`Local-First`):**
+> - **Proyecto en evolución:** Esta es la primera versión funcional de GÉNESIS y continúa en desarrollo activo, por lo que puede presentar fallos puntuales o ajustes en progreso.
+> - **Pensado para correr en tu PC (`GENESIS_MODE=local`):** Su mayor potencial está en ejecutarse localmente, ya que así tiene acceso directo y controlado al equipo para abrir aplicaciones, gestionar archivos, ejecutar comandos de consola, Git local, visión de pantalla y servidores MCP `stdio`.
+> - **Despliegue en la nube (`GENESIS_MODE=cloud` — ej. Render, Railway):** Si se despliega en un servidor remoto, las herramientas de control local del PC se desactivan automáticamente por seguridad y falta de entorno local; en ese modo solo operan las capacidades remotas (LLM, memoria en BD, voz, búsqueda web e integraciones/MCP remotos que no dependan del PC físico).
+> - Consulta la guía operativa completa en **[GUIA_DE_USO.md](./GUIA_DE_USO.md)**.
 
 ---
 
@@ -123,7 +132,7 @@ flowchart LR
 | **MCP & Automatización** | `mcp` `2.3.0`, Node.js (`npx`), `mss` `10.2.0`, `Pillow` `13.0.0` | Puente MCP `stdio` (Gmail multi-cuenta, GitHub MCP), consola CLI, Git local y visión de pantalla |
 | **Persistencia** | SQLAlchemy Async `2.1.9`, `asyncpg` `0.32.0`, Alembic `1.20.1` | Sesiones, historial y memoria a largo plazo con `is_pinned` en PostgreSQL (Neon) / SQLite |
 | **Voz & Audio** | Groq Whisper, ElevenLabs API, `edge-tts` `7.4.2`, `vosk` `0.3.45` | STT de baja latencia, TTS híbrido con fallback y detección local de wake word |
-| **Testing & Calidad** | `unittest` (stdlib), `httpx.ASGITransport`, verificación `ast` | 114 tests unitarios aislados (sin APIs reales) y chequeo estricto de capas |
+| **Testing & Calidad** | `unittest` (stdlib), `httpx.ASGITransport`, verificación `ast` | 120 tests unitarios aislados (sin APIs reales) y chequeo estricto de capas |
 
 ---
 
@@ -157,7 +166,7 @@ GENESIS_BACKEND/
 │   │   ├── schemas/                    # Esquemas Pydantic de entrada/salida
 │   │   └── dependencies.py             # Composición e inyección de dependencias
 │   └── main.py                         # Entrypoint FastAPI, lifespan MCP/DB y CORS
-├── tests/                              # 114 pruebas unitarias aisladas (unittest)
+├── tests/                              # 120 pruebas unitarias aisladas (unittest)
 ├── .env.example                        # Plantilla segura de variables de entorno
 ├── mcp_servers.example.json            # Plantilla multi-cuenta de servidores MCP
 ├── requirements.txt
@@ -247,7 +256,7 @@ GENESIS_BACKEND/
 
 ## 8. Calidad de Código, Tests y Verificación AST
 
-### Suite completa de tests unitarios (114 tests)
+### Suite completa de tests unitarios (120 tests)
 Las pruebas se ejecutan de forma aislada sin consumir APIs externas:
 
 ```bash
