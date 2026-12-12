@@ -71,6 +71,8 @@ class Settings(BaseSettings):
     GIT_STRICT_MAIN_LOCK: bool = False
     MEMORY_MAX_CONTEXT_ITEMS: int = 6
     MEMORY_MAX_CONTEXT_CHARS: int = 1800
+    GENESIS_FILE_READ_MAX_CHARS: int | None = None
+    GENESIS_ALLOW_VISUAL_TERMINAL_COMMANDS: bool = True
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -82,6 +84,19 @@ class Settings(BaseSettings):
     def genesis_mode(self) -> str:
         mode = (self.GENESIS_MODE or "local").strip().lower()
         return mode if mode in {"local", "cloud"} else "local"
+
+    @property
+    def effective_file_read_max_chars(self) -> int:
+        """Límite adaptativo de caracteres para read_local_file según proveedor LLM."""
+        if (
+            self.GENESIS_FILE_READ_MAX_CHARS is not None
+            and int(self.GENESIS_FILE_READ_MAX_CHARS) > 0
+        ):
+            return min(int(self.GENESIS_FILE_READ_MAX_CHARS), 100_000)
+        provider = (self.LLM_PROVIDER or "groq").strip().lower()
+        if provider == "groq":
+            return 4500
+        return 35000
 
     @property
     def github_mcp_profile(self) -> str:

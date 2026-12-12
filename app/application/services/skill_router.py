@@ -34,6 +34,8 @@ _BROWSER_MEDIA_TOOLS: frozenset[str] = frozenset(
 
 _LOCAL_APPS_TOOLS: frozenset[str] = frozenset({"open_application"})
 
+_LOCAL_FILES_TOOLS: frozenset[str] = frozenset({"read_local_file"})
+
 _WEB_SEARCH_TOOLS: frozenset[str] = frozenset({"web_search"})
 
 _DEV_CONSOLE_TOOLS: frozenset[str] = frozenset(
@@ -165,11 +167,27 @@ _LOCAL_APPS_KEYWORDS: tuple[str, ...] = (
     "abrir aplicacion",
 )
 
+_LOCAL_FILES_KEYWORDS: tuple[str, ...] = (
+    "lee el archivo",
+    "leer archivo",
+    "lee este archivo",
+    "leer el documento",
+    "lee el documento",
+    "que dice el archivo",
+    "que dice el readme",
+    "revisa el archivo",
+    "abre y lee",
+    ".md",
+    ".txt",
+    ".py",
+    ".json",
+    ".yaml",
+    ".yml",
+    "readme",
+    "hazlo_tuyo",
+)
+
 _DEV_EXECUTION_SIGNALS: tuple[str, ...] = (
-    "ejecuta ",
-    "corre ",
-    "comando",
-    "comandos",
     "pytest",
     "unittest",
     "npm",
@@ -186,7 +204,6 @@ _DEV_EXECUTION_SIGNALS: tuple[str, ...] = (
     "job",
     "informe",
     "reporte",
-    "git ",
 )
 
 _WEB_SEARCH_KEYWORDS: tuple[str, ...] = (
@@ -485,6 +502,8 @@ def classify_tool_group(tool_name: str) -> str:
         return "browser_media"
     if name in _LOCAL_APPS_TOOLS:
         return "local_apps"
+    if name in _LOCAL_FILES_TOOLS:
+        return "local_files"
     if name in _WEB_SEARCH_TOOLS:
         return "web_search"
     if name in _DEV_CONSOLE_TOOLS:
@@ -539,6 +558,10 @@ def select_tools_with_groups(
     if local_apps_explicit or _matches_any(combined_norm, _LOCAL_APPS_KEYWORDS):
         active_groups.add("local_apps")
 
+    local_files_explicit = _matches_any(user_norm, _LOCAL_FILES_KEYWORDS)
+    if local_files_explicit or _matches_any(combined_norm, _LOCAL_FILES_KEYWORDS):
+        active_groups.add("local_files")
+
     if _matches_any(combined_norm, _DEV_CONSOLE_KEYWORDS):
         active_groups.add("dev_console")
 
@@ -572,6 +595,7 @@ def select_tools_with_groups(
                 "os_files",
                 "browser_media",
                 "local_apps",
+                "local_files",
                 "dev_console",
                 "git_local",
                 "screen_vision",
@@ -581,9 +605,11 @@ def select_tools_with_groups(
     if _matches_any(combined_norm, _WEB_SEARCH_KEYWORDS) or not specific_activated:
         active_groups.add("web_search")
 
-    # Si el usuario pide explícitamente abrir una terminal/app visual sin pedir ejecución headless,
-    # aislar dev_console para evitar ambigüedad con dev_run_command y ahorrar TPM.
-    if local_apps_explicit and not _matches_any(user_norm, _DEV_EXECUTION_SIGNALS):
+    # Si el usuario pide explícitamente abrir una terminal/app visual o leer un archivo local
+    # sin señales de ejecución automatizada/CLI, aislar dev_console para evitar ambigüedad y ahorrar TPM.
+    if (local_apps_explicit or local_files_explicit) and not _matches_any(
+        user_norm, _DEV_EXECUTION_SIGNALS
+    ):
         active_groups.discard("dev_console")
         if not _matches_any(user_norm, _GMAIL_EXPLICIT_WEB_SIGNALS):
             active_groups.discard("web_search")
@@ -612,14 +638,17 @@ def select_tools_with_groups(
     if cli_agent_diet_active:
         active_groups.discard("os_files")
         active_groups.discard("browser_media")
+        active_groups.discard("local_files")
         if "web_search" in active_groups and not _matches_any(
             user_norm, _GMAIL_EXPLICIT_WEB_SIGNALS
         ):
             active_groups.discard("web_search")
 
-    # Prioridad explícita de local_apps frente a cualquier dieta heredada de turnos previos
+    # Prioridad explícita de local_apps / local_files frente a dietas heredadas de turnos previos
     if local_apps_explicit:
         active_groups.add("local_apps")
+    if local_files_explicit and not cli_agent_diet_active:
+        active_groups.add("local_files")
 
     if has_pending_confirmation:
         active_groups.update({"gmail", "os_files", "dev_console"})

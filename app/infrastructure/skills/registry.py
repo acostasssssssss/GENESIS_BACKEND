@@ -13,6 +13,7 @@ from app.infrastructure.config.settings import settings
 from app.infrastructure.skills.local_pc_skills import (
     OpenApplicationSkill,
     OpenUrlSkill,
+    ReadLocalFileSkill,
 )
 from app.infrastructure.skills.memory_skill import (
     DeleteMemoryFactSkill,
@@ -99,6 +100,7 @@ def build_default_registry(genesis_mode: str | None = None) -> SkillRegistry:
     mode = (genesis_mode or settings.genesis_mode).strip().lower()
     if mode == "local":
         registry.register(OpenApplicationSkill())
+        registry.register(ReadLocalFileSkill())
         registry.register(OpenUrlSkill())
         registry.register(ListSandboxDirectorySkill())
         registry.register(CreateSandboxItemSkill())

@@ -58,6 +58,7 @@ def _make_sample_tools() -> list[SkillDefinition]:
         "browser_open_url",
         "browser_play_youtube",
         "open_application",
+        "read_local_file",
         "dev_run_command",
         "dev_run_cli_agent",
         "dev_cli_job_status",
@@ -180,6 +181,58 @@ class TestSkillRouter(unittest.TestCase):
             )
             names = {t.name for t in selected}
             self.assertIn("dev_run_command", names, msg=f"Faltó dev_run_command para: {phrase}")
+
+    def test_read_local_file_routing_clean_and_after_diets(self) -> None:
+        tools = _make_sample_tools()
+        for phrase in (
+            "lee el archivo HAZLO_TUYO.md",
+            "qué dice el README.md",
+            "leer el documento notas.txt",
+        ):
+            selected = select_tools_for_turn(
+                user_message=phrase,
+                recent_messages=[],
+                all_tools=tools,
+            )
+            names = {t.name for t in selected}
+            self.assertIn("read_local_file", names, msg=f"Faltó read_local_file para: {phrase}")
+
+        gmail_history = [
+            {"role": "user", "content": "revisa mis correos de gmail"},
+            {"role": "assistant", "content": "Tienes 1 correo nuevo."},
+        ]
+        sel_after_gmail = select_tools_for_turn(
+            user_message="lee el archivo HAZLO_TUYO.md",
+            recent_messages=gmail_history,
+            all_tools=tools,
+        )
+        self.assertIn("read_local_file", {t.name for t in sel_after_gmail})
+
+        cli_history = [
+            {"role": "user", "content": "ejecuta el agente gemini con prom.md"},
+            {"role": "assistant", "content": "Agente lanzado."},
+        ]
+        sel_after_cli = select_tools_for_turn(
+            user_message="qué dice el README.md",
+            recent_messages=cli_history,
+            all_tools=tools,
+        )
+        self.assertIn("read_local_file", {t.name for t in sel_after_cli})
+
+    def test_open_terminal_with_initial_command_excludes_dev_console(self) -> None:
+        tools = _make_sample_tools()
+        for phrase in (
+            "abre el cmd en C:\\proyectos y ejecuta dir",
+            "abre powershell y corre ls",
+        ):
+            selected = select_tools_for_turn(
+                user_message=phrase,
+                recent_messages=[],
+                all_tools=tools,
+            )
+            names = {t.name for t in selected}
+            self.assertIn("open_application", names, msg=f"Faltó open_application para: {phrase}")
+            self.assertNotIn("dev_run_command", names, msg=f"Arrastró dev_run_command para: {phrase}")
 
 
 class TestOsFilesSkills(unittest.IsolatedAsyncioTestCase):
