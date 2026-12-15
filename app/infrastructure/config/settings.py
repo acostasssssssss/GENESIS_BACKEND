@@ -73,6 +73,11 @@ class Settings(BaseSettings):
     MEMORY_MAX_CONTEXT_CHARS: int = 1800
     GENESIS_FILE_READ_MAX_CHARS: int | None = None
     GENESIS_ALLOW_VISUAL_TERMINAL_COMMANDS: bool = True
+    DOCS_USERNAME: str | None = None
+    DOCS_PASSWORD: str | None = None
+    KEEP_ALIVE_ENABLED: bool = False
+    KEEP_ALIVE_URL: str | None = None
+    KEEP_ALIVE_INTERVAL_MINUTES: int = 13
 
     model_config = SettingsConfigDict(
         env_file=".env",
