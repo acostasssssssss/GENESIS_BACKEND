@@ -17,7 +17,7 @@ from app.domain.ports.llm import (
     ToolExecutor,
 )
 from app.domain.ports.skills import SkillDefinition
-from app.infrastructure.config.prompts import GENESIS_SYSTEM_PROMPT
+from app.infrastructure.config.prompts import build_genesis_system_prompt
 from app.infrastructure.config.settings import settings
 
 logger = logging.getLogger(__name__)
@@ -219,10 +219,11 @@ class OpenAICompatibleLLMAdapter(LLMProviderPort):
 
     @staticmethod
     def build_system_instruction(memory_context: str | None = None) -> str:
+        base_prompt = build_genesis_system_prompt(genesis_mode=settings.genesis_mode)
         if not memory_context or not memory_context.strip():
-            return GENESIS_SYSTEM_PROMPT
+            return base_prompt
         return (
-            f"{GENESIS_SYSTEM_PROMPT}\n\n"
+            f"{base_prompt}\n\n"
             f"Contexto de memoria a largo plazo sobre Carlos y sus proyectos:\n"
             f"{memory_context.strip()}"
         )

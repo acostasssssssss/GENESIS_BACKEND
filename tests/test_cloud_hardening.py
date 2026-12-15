@@ -5,8 +5,15 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from fastapi.testclient import TestClient
 import httpx
 
+from app.application.services.skill_router import select_tools_for_turn
+from app.domain.ports.skills import SkillContext, SkillDefinition
+from app.infrastructure.config.prompts import build_genesis_system_prompt
 from app.infrastructure.config.settings import Settings
+from app.infrastructure.llm.openai_compatible_adapter import (
+    OpenAICompatibleLLMAdapter,
+)
 from app.infrastructure.runtime.keep_alive import keep_alive_loop
+from app.infrastructure.skills.web_search_skill import WebSearchSkill
 from app.main import create_app
 
 
@@ -205,6 +212,126 @@ class TestKeepAlive(unittest.IsolatedAsyncioTestCase):
                 await asyncio.wait_for(started.wait(), timeout=2.0)
 
         self.assertTrue(cancelled.is_set())
+
+
+class TestCloudSkillRouterWebSearchAndPrompts(unittest.IsolatedAsyncioTestCase):
+    def test_skill_router_in_cloud_always_keeps_web_search_for_web_and_phantom_prompts(self) -> None:
+        cloud_tools = [
+            SkillDefinition(name=n, description=n, parameters_schema={"type": "object"})
+            for n in (
+                "get_system_info",
+                "save_memory_fact",
+                "delete_memory_fact",
+                "web_search",
+            )
+        ]
+        prompts = (
+            "averiguame los links de paginas sobre inversiones de riesgo para mi proyecto",
+            "revisa esta pagina web",
+            "que dice sobre un error en github",
+            "busca noticias en internet",
+            "revisa mis correos y dime el dolar hoy",
+            "abre cmd o lee el archivo README.md",
+        )
+        for prompt in prompts:
+            with self.subTest(prompt=prompt):
+                selected = select_tools_for_turn(
+                    user_message=prompt,
+                    recent_messages=[],
+                    all_tools=cloud_tools,
+                )
+                selected_names = {t.name for t in selected}
+                self.assertIn("web_search", selected_names)
+
+    async def test_web_search_duckduckgo_detects_antibot_202_and_anomaly_modal(self) -> None:
+        skill = WebSearchSkill()
+        ctx = SkillContext(session_id="s-cloud", channel="web")
+
+        cases = (
+            (202, "<html><body>Please verify you are human</body></html>"),
+            (200, '<html><body><div class="anomaly-modal">Challenge</div></body></html>'),
+        )
+        for status_code, html_body in cases:
+            with self.subTest(status_code=status_code):
+                fake_response = MagicMock()
+                fake_response.status_code = status_code
+                fake_response.text = html_body
+                fake_response.raise_for_status = MagicMock()
+
+                fake_client = MagicMock()
+                fake_client.post = AsyncMock(return_value=fake_response)
+                fake_client.__aenter__ = AsyncMock(return_value=fake_client)
+                fake_client.__aexit__ = AsyncMock(return_value=False)
+
+                with (
+                    patch(
+                        "app.infrastructure.skills.web_search_skill.httpx.AsyncClient",
+                        return_value=fake_client,
+                    ),
+                    patch(
+                        "app.infrastructure.skills.web_search_skill.settings.TAVILY_API_KEY",
+                        "",
+                    ),
+                    self.assertLogs(
+                        "app.infrastructure.skills.web_search_skill",
+                        level="WARNING",
+                    ) as captured_logs,
+                ):
+                    result = await skill.execute(ctx, query="noticias tecnologia")
+
+                self.assertIn("error", result)
+                self.assertIn("TAVILY_API_KEY", result["error"])
+                self.assertEqual(result.get("results"), [])
+                self.assertTrue(
+                    any("TAVILY_API_KEY" in line for line in captured_logs.output)
+                )
+
+    def test_system_prompt_cloud_mode_omits_local_tools_and_declares_web_search(self) -> None:
+        cloud_prompt = build_genesis_system_prompt(genesis_mode="cloud")
+
+        forbidden_tokens = (
+            "Brave",
+            "Chrome",
+            "Edge",
+            "open_application",
+            "read_local_file",
+            "dev_run_cli_agent",
+            "screen_capture_and_analyze",
+            "mcp_gmail_search_emails",
+            "mcp_github_",
+        )
+        for token in forbidden_tokens:
+            with self.subTest(forbidden=token):
+                self.assertNotIn(token, cloud_prompt)
+
+        self.assertIn("web_search", cloud_prompt)
+        self.assertIn("modo nube", cloud_prompt.lower())
+        self.assertIn("sin acceso al pc local", cloud_prompt.lower())
+
+    def test_system_prompt_local_mode_preserves_local_instructions(self) -> None:
+        local_prompt = build_genesis_system_prompt(genesis_mode="local")
+        for expected in (
+            "web_search",
+            "Brave",
+            "open_application",
+            "read_local_file",
+            "dev_run_cli_agent",
+            "screen_capture_and_analyze",
+            "mcp_gmail_search_emails",
+            "mcp_github_",
+        ):
+            with self.subTest(expected=expected):
+                self.assertIn(expected, local_prompt)
+
+    def test_llm_adapter_build_system_instruction_follows_genesis_mode(self) -> None:
+        with patch(
+            "app.infrastructure.llm.openai_compatible_adapter.settings.GENESIS_MODE",
+            "cloud",
+        ):
+            instruction = OpenAICompatibleLLMAdapter.build_system_instruction()
+        self.assertIn("web_search", instruction)
+        self.assertNotIn("open_application", instruction)
+        self.assertNotIn("Brave", instruction)
 
 
 if __name__ == "__main__":

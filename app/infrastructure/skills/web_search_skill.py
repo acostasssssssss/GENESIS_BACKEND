@@ -181,6 +181,28 @@ class WebSearchSkill(BaseSkillPort):
             page_html = response.text
 
         results = _parse_ddg_html(page_html, max_results=max_results)
+        html_lower = (page_html or "").lower()
+        anti_bot_markers = ("anomaly-modal", "captcha", "bot")
+        is_anti_bot = response.status_code == 202 or (
+            not results and any(marker in html_lower for marker in anti_bot_markers)
+        )
+        if is_anti_bot:
+            logger.warning(
+                "Posible bloqueo anti-bot de DuckDuckGo (HTTP %s, 0 resultados) para query=%r. "
+                "En despliegues nube (Render/cloud), configura TAVILY_API_KEY para búsqueda web fiable.",
+                response.status_code,
+                query,
+            )
+            return {
+                "provider": "duckduckgo",
+                "query": query,
+                "error": (
+                    "DuckDuckGo bloqueó temporalmente la consulta desde este servidor (reto anti-bot). "
+                    "Configura TAVILY_API_KEY para garantizar búsqueda web fiable en la nube."
+                ),
+                "results": [],
+            }
+
         payload: dict[str, Any] = {
             "provider": "duckduckgo",
             "query": query,

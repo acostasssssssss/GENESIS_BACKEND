@@ -1,82 +1,73 @@
-# RFC / Spec de Implementación — Protección de Documentación (`/docs`) con HTTP Basic Auth + Keep-Alive para Despliegue en Nube (Render)
+# RFC / Spec de Implementación — Corrección de `SkillRouter` en `cloud`, Endurecimiento de `web_search` y System Prompt Consciente de `GENESIS_MODE`
 
 ## 1. Objetivo Técnico
-Preparar `GENESIS_BACKEND` para despliegues públicos en la nube (como Render) manteniendo el repositorio limpio y reutilizable para cualquier usuario que lo clone:
+Resolver los 3 fallos detectados en la auditoría de `GENESIS_MODE=cloud` para que la única diferencia operativa entre `local` y `cloud` sea el acceso al PC del usuario, manteniendo búsqueda web real y ahorro de tokens TPM:
 
-1. **Protección de Swagger / OpenAPI (`/docs`, `/redoc`, `/openapi.json`):** Requerir usuario y contraseña mediante **HTTP Basic Auth** configurados vía variables de entorno (`DOCS_USERNAME`, `DOCS_PASSWORD`), sin credenciales hardcodeadas en el código.
-2. **Tarea de Keep-Alive en `main.py`:** Ejecutar una tarea asíncrona en segundo plano dentro del ciclo de vida (`lifespan`) de FastAPI que haga un `GET` periódico (por defecto cada 13 minutos) al endpoint `/health` de la URL pública configurada en `KEEP_ALIVE_URL`, para reducir suspensiones por inactividad en plataformas como Render.
+1. **Corregir "grupos fantasma" en `SkillRouter`:** Filtrar los grupos activos contra las herramientas realmente presentes en `all_tools` antes de decidir si incluir `web_search` o aplicar dietas TPM.
+2. **Endurecer `WebSearchSkill` para la nube:** Detectar bloqueos anti-bot de DuckDuckGo (`HTTP 202` / páginas de reto) con log `WARNING` explícito recomendando `TAVILY_API_KEY`.
+3. **System prompt consciente de `GENESIS_MODE`:** Bifurcar `build_genesis_system_prompt()` para que en `cloud` omita instrucciones de escritorio/navegador local y declare explícitamente acceso a `web_search` y restricción de entorno remoto.
 
 ---
 
 ## 2. Invariantes de Arquitectura y Seguridad
-1. **Clean Architecture (0 violaciones AST):** Todos los cambios deben vivir exclusivamente en la capa de infraestructura y punto de entrada (`app/infrastructure/config/settings.py`, `app/main.py` o un módulo auxiliar en `app/infrastructure/`). No tocar `app/domain/` ni `app/application/`.
-2. **Cero secretos o URLs personales en el repo:** Ninguna contraseña, usuario ni URL específica de Render debe quedar hardcodeada en el código fuente. Todo debe leerse desde `Settings` / `.env` y documentarse con valores de ejemplo en `.env.example`.
-3. **Comparación segura de credenciales:** Usar `secrets.compare_digest` para validar usuario y contraseña en HTTP Basic Auth y responder `401 Unauthorized` con cabecera `WWW-Authenticate: Basic` cuando falten o sean inválidos.
-4. **Comportamiento seguro por defecto según `GENESIS_MODE`:**
-   - Si `DOCS_USERNAME` y `DOCS_PASSWORD` están configurados (no vacíos): proteger `/docs`, `/redoc` y `/openapi.json` con HTTP Basic Auth (aplica tanto en `cloud` como en `local`, permitiendo probar la seguridad en local).
-   - Si `GENESIS_MODE=cloud` y **no** se configuraron `DOCS_USERNAME` o `DOCS_PASSWORD`: deshabilitar `/docs`, `/redoc` y `/openapi.json` (responder `404`) para evitar exponer documentación abierta accidentalmente en producción.
-   - Si `GENESIS_MODE=local` y no hay credenciales configuradas: mantener `/docs`, `/redoc` y `/openapi.json` accesibles normalmente para comodidad en desarrollo.
-5. **Resiliencia del Keep-Alive:** La tarea de ping no debe bloquear el arranque ni tumbar el servidor si falla la red o hay timeout; debe capturar excepciones de red (dejando pasar `asyncio.CancelledError`), registrar un `WARNING` en logs y cancelarse limpiamente al apagar la aplicación.
-6. **Compatibilidad hacia atrás:** Todos los tests existentes deben seguir pasando sin romperse.
+1. **Clean Architecture (0 violaciones AST):**
+   - `app/application/services/skill_router.py` debe mantenerse en Python puro sin importar nada de `app/infrastructure/`.
+   - Los cambios de `web_search_skill.py`, `prompts.py` y adaptadores LLM permanecen en `app/infrastructure/`.
+2. **Sin regresiones en `local`:** En `GENESIS_MODE=local`, el comportamiento del `SkillRouter` (incluyendo dietas TPM) y del system prompt debe mantenerse intacto.
+3. **Sin secretos en el repositorio:** No hardcodear `TAVILY_API_KEY` ni credenciales; mantener documentación limpia en `.env.example`.
 
 ---
 
 ## 3. Especificación de Cambios por Archivo
 
-### A. `app/infrastructure/config/settings.py` y `.env.example`
-1. Agregar en `Settings`:
-   - `DOCS_USERNAME: str | None = None`
-   - `DOCS_PASSWORD: str | None = None`
-   - `KEEP_ALIVE_ENABLED: bool = False`
-   - `KEEP_ALIVE_URL: str | None = None` *(URL base pública del backend, ej. `https://tu-app.onrender.com`)*
-   - `KEEP_ALIVE_INTERVAL_MINUTES: int = 13` *(intervalo en minutos entre pings; mínimo efectivo `1`)*
-2. Documentar estas 5 variables en `.env.example` (comentadas o con valores seguros de plantilla, sin URLs reales ni contraseñas reales).
+### A. `app/application/services/skill_router.py`
+1. Al inicio de `select_tools_with_groups()`:
+   - Calcular `available_groups = {classify_tool_group(_extract_tool_name(t)) for t in all_tools}`.
+   - Intersectar `active_groups &= available_groups` **antes** de calcular `specific_activated` y **antes** de evaluar dietas (`gmail_diet_active`, `cli_agent_diet_active`, `local_apps_explicit`, `local_files_explicit`).
+2. Ampliar `_WEB_SEARCH_KEYWORDS` con términos frecuentes de consulta web en español:
+   - `"web"`, `"google"`, `"pagina"`, `"sitio"`, `"link"`, `"enlace"`, `"actualidad"`, `"reciente"`, `"ultimo"`, `"ultimas"`, `"cotizacion"`, `"dolar"`, `"euro"`, `"bitcoin"`, `"partido"`, `"resultado"`, `"cuanto cuesta"`, `"quienes"`, `"donde queda"`, `"consulta en"`, `"averigua"`.
+3. **Garantía en modo nube / set reducido:** Si `"web_search"` existe en `available_groups` y `len(all_tools) <= 6` (escenario típico de `GENESIS_MODE=cloud`), incluir `"web_search"` en `active_groups` por defecto para evitar falsos negativos (costo despreciable en TPM con 1 sola tool).
 
-### B. `app/main.py` (y/o módulo auxiliar en `app/infrastructure/`)
-1. **Endpoint `GET /health`:**
-   - Verificar si ya existe un endpoint `GET /health`. Si no existe, crearlo devolviendo `{"status": "ok"}` (sin requerir autenticación y sin llamar a ningún LLM ni BD pesada).
-2. **Protección de `/docs`, `/redoc` y `/openapi.json`:**
-   - Evaluar la configuración de `settings`:
-     - Cuando haya credenciales válidas (`DOCS_USERNAME` y `DOCS_PASSWORD` no vacíos): inicializar `FastAPI(..., docs_url=None, redoc_url=None, openapi_url=None)` y registrar rutas manuales para:
-       - `GET /docs` → `get_swagger_ui_html(openapi_url="/openapi.json", title=f"{app.title} - Docs")`
-       - `GET /redoc` → `get_redoc_html(openapi_url="/openapi.json", title=f"{app.title} - ReDoc")`
-       - `GET /openapi.json` → `JSONResponse(app.openapi())`
-     - Proteger las tres rutas con una dependencia `verify_docs_credentials(credentials: HTTPBasicCredentials = Depends(HTTPBasic()))` usando `secrets.compare_digest` (con `include_in_schema=False` en estas rutas).
-     - Cuando `GENESIS_MODE == "cloud"` y falten credenciales: inicializar `FastAPI(..., docs_url=None, redoc_url=None, openapi_url=None)` sin registrar esas rutas.
-     - Cuando `GENESIS_MODE == "local"` y falten credenciales: comportamiento estándar de FastAPI.
-   - Asegurar que el flujo siga funcionando si `app` se crea mediante una función factory (ej. `create_app()`) o a nivel de módulo, de forma que los tests puedan verificar los tres escenarios limpiamente.
-3. **Keep-Alive en `lifespan`:**
-   - Implementar una corrutina `keep_alive_loop(base_url: str, interval_minutes: int)` (puede vivir en `app/main.py` o en `app/infrastructure/runtime/keep_alive.py`):
-     - Normalizar la URL objetivo: `f"{base_url.rstrip('/')}/health"`.
-     - En cada iteración: esperar `max(1, interval_minutes) * 60` segundos y ejecutar `GET` con `httpx.AsyncClient(timeout=10.0)`.
-     - Registrar en logs el código de estado en nivel `DEBUG` o `INFO`, y cualquier fallo de red/timeout en `WARNING` sin detener el bucle.
-   - Integrar el arranque y cancelación de la tarea en el `lifespan` existente de `FastAPI` (sin romper ninguna inicialización previa como MCP, memoria o clientes):
-     - Solo lanzar la tarea si `settings.KEEP_ALIVE_ENABLED` es `True` y `settings.KEEP_ALIVE_URL` está definido y no vacío.
-     - En el bloque `finally` / cierre del `lifespan`, cancelar la tarea y esperar su cierre capturando `asyncio.CancelledError`.
+### B. `app/infrastructure/skills/web_search_skill.py`
+1. En `_search_duckduckgo()`:
+   - Verificar si `response.status_code == 202` o si el HTML contiene marcadores de reto anti-bot (`anomaly-modal`, `captcha`, `bot`) cuando `_parse_ddg_html()` devuelve `0` resultados.
+   - En ese caso, registrar un log `WARNING` claro indicando posible bloqueo anti-bot de DuckDuckGo desde IP de nube y recomendando configurar `TAVILY_API_KEY`, y devolver un error estructurado claro (en lugar de `results: []` silencioso).
+
+### C. `app/infrastructure/config/prompts.py` y Adaptadores LLM
+1. Actualizar `build_genesis_system_prompt(gmail_self_email: str | None = None, genesis_mode: str | None = None)`:
+   - Determinar el modo efectivo (`genesis_mode or settings.genesis_mode`).
+   - Mantener un **bloque común** (`local` y `cloud`) con: memoria (`save_memory_fact`, `delete_memory_fact`), `get_system_info` y `web_search` (indicando explícitamente que **sí** cuenta con búsqueda web en vivo mediante `web_search`).
+   - Mantener el **bloque exclusivo `local`** con las instrucciones actuales de archivos locales, navegador (Brave/Chrome/Edge), `open_application`, `read_local_file`, `dev_*`, `screen_capture_and_analyze`, `dev_git_*`, `mcp_github_*` y Gmail.
+   - Agregar un **bloque exclusivo `cloud`** indicando de forma concisa:
+     - Está corriendo en modo nube (servidor remoto) sin acceso al PC local del usuario.
+     - No puede abrir navegadores, aplicaciones, archivos ni terminales locales, por lo que **nunca** debe ofrecer abrir enlaces en Brave/Chrome/Edge ni operar carpetas locales.
+     - **Sí** tiene acceso a búsqueda web en vivo mediante `web_search` y a su memoria persistente.
+   - En `[PROTOCOLO_BIENVENIDA]`, omitir menciones a revisar correos de Gmail o herramientas locales cuando `genesis_mode == "cloud"`.
+2. En `app/infrastructure/llm/openai_compatible_adapter.py` y `app/infrastructure/llm/gemini_adapter.py`:
+   - Actualizar `build_system_instruction()` para invocar `build_genesis_system_prompt(genesis_mode=settings.genesis_mode)` en lugar de usar un `GENESIS_SYSTEM_PROMPT` estático congelado al importar.
+
+### D. `.env.example`
+- Aclarar en el comentario de `TAVILY_API_KEY` que es altamente recomendada para despliegues en `GENESIS_MODE=cloud` (Render) para evitar bloqueos anti-bot de DuckDuckGo.
 
 ---
 
-## 4. Matriz de Pruebas Obligatoria (`tests/test_cloud_hardening.py`)
-1. **Protección de documentación:**
-   - Con `DOCS_USERNAME` y `DOCS_PASSWORD` definidos:
-     - `GET /docs`, `GET /redoc` y `GET /openapi.json` sin credenciales devuelven `401` y cabecera `WWW-Authenticate: Basic`.
-     - Con usuario o contraseña incorrectos devuelven `401`.
-     - Con credenciales válidas devuelven `200`.
-   - En `GENESIS_MODE=cloud` sin credenciales:
-     - `GET /docs`, `GET /redoc` y `GET /openapi.json` devuelven `404`.
-   - En `GENESIS_MODE=local` sin credenciales:
-     - `GET /docs` devuelve `200`.
-2. **Endpoint `/health` y Keep-Alive:**
-   - `GET /health` devuelve `200` y JSON válido.
-   - Con `KEEP_ALIVE_ENABLED=True` y `KEEP_ALIVE_URL="https://example.onrender.com"`, la corrutina llama a `https://example.onrender.com/health` (mockeando `httpx.AsyncClient` y `asyncio.sleep`).
-   - Si el request lanza una excepción de red (`httpx.RequestError`), el bucle no revienta y continúa en la siguiente iteración.
-   - Si `KEEP_ALIVE_ENABLED=False` o `KEEP_ALIVE_URL` está vacío, la tarea no se inicia.
-   - Al cancelar la tarea en shutdown, termina limpiamente sin errores no controlados.
+## 4. Matriz de Pruebas Obligatoria (`tests/test_cloud_hardening.py` o `tests/test_skill_router.py`)
+1. **`SkillRouter` en `cloud`:**
+   - Con solo las 4 tools de `cloud` (`get_system_info`, `save_memory_fact`, `delete_memory_fact`, `web_search`), verificar que `web_search` **siempre** queda seleccionada para prompts como:
+     - `"averiguame los links de paginas sobre inversiones de riesgo para mi proyecto"`
+     - `"revisa esta pagina web"`
+     - `"que dice sobre un error en github"`
+     - `"busca noticias en internet"`
+2. **Detección anti-bot en `WebSearchSkill`:**
+   - Mockear una respuesta `HTTP 202` (o HTML con `anomaly-modal`) en `_search_duckduckgo()` y comprobar que emite `WARNING` y no devuelve éxito silencioso con lista vacía.
+3. **System prompt por modo:**
+   - `build_genesis_system_prompt(genesis_mode="cloud")` **no contiene** `Brave`, `Chrome`, `Edge`, `open_application`, `read_local_file`, `dev_run_cli_agent`, `screen_capture_and_analyze`, `mcp_gmail_search_emails` ni `mcp_github_`, y **sí** menciona `web_search` y la restricción de entorno nube.
+   - `build_genesis_system_prompt(genesis_mode="local")` conserva las instrucciones locales existentes.
 
 ---
 
 ## 5. Definition of Done (DoD)
 1. Ejecutar `python -m unittest discover -s tests -v` → **100% de tests pasando**.
 2. Ejecutar el verificador AST de Clean Architecture → **0 violaciones** en `app/domain/` y `app/application/`.
-3. Revisar `git diff --stat` para confirmar que no se expusieron secretos ni URLs personales.
-4. Registrar el resumen en `GENESIS_ULTIMO_INFORME.md`.
+3. Revisar `git diff --stat` para confirmar que no se expusieron secretos.
+4. Actualizar `GENESIS_ULTIMO_INFORME.md` con el resumen de cambios y resultados.

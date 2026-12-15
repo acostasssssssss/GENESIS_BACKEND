@@ -221,6 +221,27 @@ _WEB_SEARCH_KEYWORDS: tuple[str, ...] = (
     "quien es",
     "que es",
     "protocolo_bienvenida",
+    "web",
+    "google",
+    "pagina",
+    "sitio",
+    "link",
+    "enlace",
+    "actualidad",
+    "reciente",
+    "ultimo",
+    "ultimas",
+    "cotizacion",
+    "dolar",
+    "euro",
+    "bitcoin",
+    "partido",
+    "resultado",
+    "cuanto cuesta",
+    "quienes",
+    "donde queda",
+    "consulta en",
+    "averigua",
 )
 
 _DEV_CONSOLE_KEYWORDS: tuple[str, ...] = (
@@ -538,6 +559,10 @@ def select_tools_with_groups(
     if not all_tools:
         return [], []
 
+    available_groups: set[str] = {
+        classify_tool_group(_extract_tool_name(t)) for t in all_tools
+    }
+
     context_parts = [_extract_message_content(m) for m in (recent_messages or [])[-2:]]
     context_parts.append(user_message or "")
     user_norm = _normalize(user_message or "")
@@ -554,11 +579,15 @@ def select_tools_with_groups(
     if _matches_any(combined_norm, _BROWSER_MEDIA_KEYWORDS):
         active_groups.add("browser_media")
 
-    local_apps_explicit = _matches_any(user_norm, _LOCAL_APPS_KEYWORDS)
+    local_apps_explicit = "local_apps" in available_groups and _matches_any(
+        user_norm, _LOCAL_APPS_KEYWORDS
+    )
     if local_apps_explicit or _matches_any(combined_norm, _LOCAL_APPS_KEYWORDS):
         active_groups.add("local_apps")
 
-    local_files_explicit = _matches_any(user_norm, _LOCAL_FILES_KEYWORDS)
+    local_files_explicit = "local_files" in available_groups and _matches_any(
+        user_norm, _LOCAL_FILES_KEYWORDS
+    )
     if local_files_explicit or _matches_any(combined_norm, _LOCAL_FILES_KEYWORDS):
         active_groups.add("local_files")
 
@@ -575,6 +604,9 @@ def select_tools_with_groups(
         r"\bpull\b(?!\s+request)", combined_norm
     ):
         active_groups.add("git_local")
+
+    # Filtrar grupos fantasma: conservar solo grupos que realmente existen en all_tools
+    active_groups &= available_groups
 
     # Desempate git_local vs mcp_github cuando la intención es inequívoca
     if "git_local" in active_groups and "mcp_github" in active_groups:
@@ -602,7 +634,11 @@ def select_tools_with_groups(
             }
         )
     )
-    if _matches_any(combined_norm, _WEB_SEARCH_KEYWORDS) or not specific_activated:
+    if "web_search" in available_groups and (
+        _matches_any(combined_norm, _WEB_SEARCH_KEYWORDS)
+        or not specific_activated
+        or len(all_tools) <= 6
+    ):
         active_groups.add("web_search")
 
     # Si el usuario pide explícitamente abrir una terminal/app visual o leer un archivo local
